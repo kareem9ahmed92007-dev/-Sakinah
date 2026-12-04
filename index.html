@@ -2138,6 +2138,234 @@
         <button onclick="enableNotifications()" class="${mainBtn}">السماح بالإشعارات</button><button onclick="closeSheet()" class="text-xs opacity-60">مش دلوقتي</button></div>`);
     }, 6000);
     setTimeout(() => syncPush().catch(() => {}), 8000);
+
+    // ===== النسخة السابعة =====
+    // المواقيت: كل صلاة تأخذ وقتها بالاسم (كان فيه ترحيل بسبب الشروق)
+    const TIME_KEYS = { 'الفجر': 'Fajr', 'الشروق': 'Sunrise', 'الظهر': 'Dhuhr', 'العصر': 'Asr', 'المغرب': 'Maghrib', 'العشاء': 'Isha' };
+    loadTimes = async function () {
+      const d = new Date(), date = `${d.getDate()}-${d.getMonth() + 1}-${d.getFullYear()}`;
+      const r = await fetch(`https://api.aladhan.com/v1/timings/${date}?latitude=${cfg.lat}&longitude=${cfg.lng}&method=5`);
+      const { data } = await r.json();
+      state.prayers.forEach(p => {
+        const t = data.timings[TIME_KEYS[p.name.trim()]].slice(0, 5), [h, m] = t.split(':').map(Number);
+        p.time = to12(t); p.mins = h * 60 + m;
+      });
+      timesLive = true; markNext();
+      const hj = data.date.hijri;
+      document.querySelector('header span').textContent = `${hj.day} ${hj.month.ar} ${hj.year}`;
+    };
+
+    // ----- التحميل أسرع -----
+    splash = function (tasks, after) {
+      const el = document.createElement('div');
+      el.style.cssText = 'position:absolute;inset:0;z-index:60;background:#FDF0E7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px';
+      el.innerHTML = `<svg width="130" height="130" viewBox="0 0 24 24"><defs><clipPath id="fill"><rect id="lvl" x="0" y="24" width="24" height="24"/></clipPath></defs>
+        <path d="${LEAF}" fill="#8FA18F" opacity=".2"/><path d="${LEAF}" fill="#8FA18F" clip-path="url(#fill)"/></svg><b style="font-size:26px;color:${GREEN}">Sakina</b>`;
+      document.getElementById('app-viewport').appendChild(el);
+      let ready = false;
+      Promise.race([Promise.all(tasks.map(t => t.catch(() => {}))), new Promise(r => setTimeout(r, 5000))]).then(() => ready = true);
+      const start = Date.now();
+      const timer = setInterval(() => {
+        let k = Math.min((Date.now() - start) / 1800, 1);
+        if (!ready) k = Math.min(k, .85);
+        el.querySelector('#lvl').setAttribute('y', 22 - 20 * k);
+        if (k === 1) { clearInterval(timer); setTimeout(() => { el.remove(); render(); after(); }, 200); }
+      }, 40);
+    };
+
+    // ----- مشغل صوت واحد (كان التبديل السريع بين القراء يعلّقه) -----
+    const voice = new Audio();
+    const goodRate = {};
+    let playRun = 0;
+    function playOne(n, reciter, onEnd) {
+      const run = ++playRun;
+      if (player && player !== voice) player.pause();
+      player = voice; voice.pause(); voice.onended = onEnd || null;
+      const rates = [...new Set([goodRate[reciter], 128, 64, 192, 40, 32].filter(Boolean))];
+      const tryAt = i => {
+        voice.src = `https://cdn.islamic.network/quran/audio/${rates[i]}/${reciter}/${n}.mp3`;
+        voice.play().then(() => { if (run === playRun) goodRate[reciter] = rates[i]; }).catch(e => {
+          if (run !== playRun || e.name === 'AbortError') return;
+          if (e.name !== 'NotAllowedError' && i + 1 < rates.length) return tryAt(i + 1);
+          stopRecite(); showToast('تعذر تشغيل الصوت');
+        });
+      };
+      tryAt(0);
+    }
+    playAyah = (n, reciter = cfg.reciter) => { stopRecite(); playOne(n, reciter); };
+
+    // ----- قراءة متواصلة لآخر السورة -----
+    let reciting = null;
+    function stopRecite() {
+      playRun++; voice.onended = null; voice.pause(); reciting = null;
+      const bar = document.getElementById('rbar'); if (bar) bar.remove();
+      document.querySelectorAll('.now').forEach(s => { s.classList.remove('now'); s.style.background = ''; });
+    }
+    async function follow() {
+      if (!reciting || !reader) return;
+      document.querySelectorAll('[data-a]').forEach(s => { s.classList.remove('now'); s.style.background = ''; });
+      let span = mainEl().querySelector(`[data-a="${reciting.n}"]`);
+      if (!span && reader.more) { await reader.more(); span = mainEl().querySelector(`[data-a="${reciting && reciting.n}"]`); }
+      if (!span || !reciting) return;
+      span.classList.add('now'); span.style.background = 'rgba(143,161,143,.35)';
+      const c = mainEl(), q = span.getBoundingClientRect(), box = c.getBoundingClientRect();
+      if (q.top < box.top + 20 || q.bottom > box.bottom - 140) c.scrollBy({ top: q.top - box.top - 80, behavior: 'smooth' });
+      mark = { surah: +span.dataset.s, ayah: reciting.n, page: +span.dataset.p }; store.set('sakinah_mark', mark);
+    }
+    async function startRecite(n, surah) {
+      stopRecite();
+      try { await loadMeta(); } catch (e) { return showToast('تعذر التشغيل، اتأكد من النت'); }
+      const m = surahMeta[surah - 1];
+      reciting = { n, last: m.first + m.count - 1 };
+      const bar = document.createElement('button');
+      bar.id = 'rbar'; bar.textContent = '■ إيقاف القراءة'; bar.onclick = stopRecite;
+      bar.style.cssText = 'position:absolute;z-index:25;bottom:96px;left:50%;transform:translateX(-50%);padding:10px 20px;border-radius:30px;background:#6D826D;color:#fff;font-size:12px;font-weight:700';
+      document.getElementById('app-viewport').appendChild(bar);
+      const step = () => {
+        if (!reciting) return;
+        follow();
+        playOne(reciting.n, cfg.reciter, () => { if (!reciting || reciting.n >= reciting.last) return stopRecite(); reciting.n++; step(); });
+      };
+      step();
+    }
+    const menuBase = ayahMenu;
+    ayahMenu = function (span, ev) {
+      menuBase(span, ev);
+      document.getElementById('m-play').onclick = () => { closeMenu(); startRecite(+span.dataset.a, +span.dataset.s); };
+    };
+
+    // ----- الصفحات تحت بعض -----
+    drawReader = function (c) {
+      const r = reader;
+      c.innerHTML = `<div class="space-y-3"><button onclick="backToList()" class="px-3 py-1.5 rounded-xl app-secondary text-xs font-bold">كل السور</button><div id="flow" class="space-y-3"></div><button id="more" class="w-full text-center text-xs py-4">جارٍ التحميل…</button></div>`;
+      const flow = c.querySelector('#flow'), more = c.querySelector('#more');
+      let next = r.page, busy = null, first = true, failed = false;
+      const near = () => more.getBoundingClientRect().top < c.getBoundingClientRect().bottom + 900;
+      function load() {
+        if (busy) return busy;
+        if (next > 604) return Promise.resolve();
+        failed = false; more.textContent = 'جارٍ التحميل…';
+        busy = (async () => {
+          try {
+            const p = next, list = await getPage(p);
+            if (!flow.isConnected) return;
+            flow.insertAdjacentHTML('beforeend', `<section data-page="${p}" class="app-card p-1.5 rounded-lg border-2 border-[#B89B7E]"><div class="border border-[#B89B7E] rounded p-3">
+              <div class="flex justify-between text-[11px] text-[#8C7055] mb-1"><span>الجزء ${arNum(list[0].juz)}</span><span style="${ruqaa}">${NAMES[list[0].surah.number - 1]}</span></div>
+              ${ayahSpans(list)}<div class="text-center text-xs text-[#8C7055] mt-2">${arNum(p)}</div></div></section>`);
+            if (r.wird && p === r.page) flow.insertAdjacentHTML('beforeend', `<button onclick="finishWird()" class="${mainBtn}">خلصت الورد</button>`);
+            if (first) {
+              first = false;
+              const target = flow.querySelector(`[data-a="${r.ayah}"]`);
+              if (target) { c.scrollTop += target.getBoundingClientRect().top - c.getBoundingClientRect().top - 60; target.style.background = 'rgba(143,161,143,.25)'; }
+            }
+            next++;
+            more.textContent = next > 604 ? 'تم المصحف' : 'الصفحة التالية';
+          } catch (e) { failed = true; more.textContent = 'تعذر التحميل، دوس تحاول تاني'; }
+        })().then(() => {
+          busy = null;
+          // نكمل طالما آخر الصفحات قريبة من الشاشة
+          if (!failed && flow.isConnected && near()) setTimeout(() => { if (flow.isConnected && near()) load(); }, 100);
+        });
+        return busy;
+      }
+      r.more = load;
+      more.onclick = load;
+      const onScroll = () => {
+        if (!flow.isConnected) return c.removeEventListener('scroll', onScroll);
+        if (!failed && near()) load();
+      };
+      c.addEventListener('scroll', onScroll, { passive: true });
+      const seen = new Map();
+      const tick = setInterval(() => {
+        if (!flow.isConnected) return clearInterval(tick);
+        if (document.hidden) return;
+        const box = c.getBoundingClientRect();
+        let top = null, changed = false;
+        flow.querySelectorAll('[data-a]').forEach(s => {
+          const q = s.getBoundingClientRect(), id = +s.dataset.a;
+          if (q.bottom <= box.top + 10 || q.top >= box.bottom - 90) return seen.delete(id);
+          top = top || s;
+          seen.set(id, (seen.get(id) || 0) + 1);
+          if (seen.get(id) >= 3 && !readSet.has(id)) { readSet.add(id); changed = true; }
+        });
+        if (!reciting && top && seen.get(+top.dataset.a) >= 2) { mark = { surah: +top.dataset.s, ayah: +top.dataset.a, page: +top.dataset.p }; store.set('sakinah_mark', mark); }
+        if (!changed) return;
+        store.set('sakinah_read', [...readSet]);
+        flow.querySelectorAll('section').forEach(sec => {
+          const p = +sec.dataset.page;
+          if (readPages.has(p) || !pages[p].every(a => readSet.has(a.number))) return;
+          readPages.add(p); store.set('sakinah_pages', [...readPages]);
+          if (juzDone(pages[p][0].juz)) showToast('★ ختمت الجزء ' + arNum(pages[p][0].juz));
+        });
+      }, 1000);
+      load();
+    };
+    const listBase = backToList;
+    backToList = function () { stopRecite(); listBase(); };
+    const tabBase = switchTab;
+    window.switchTab = switchTab = function (t) { stopRecite(); tabBase(t); };
+
+    // ----- الورد: أول آية ورقم الصفحة صغير تحت -----
+    const homeBase = renderHome;
+    renderHome = function (c) {
+      homeBase(c);
+      const box = c.querySelector('.sage-surface'), page = cfg.wird;
+      box.innerHTML = `<p class="text-xs font-bold">وردك اليومي</p>
+        <p id="wird-ayah" class="leading-loose" style="${quranFont};font-size:21px">…</p>
+        <button onclick="openWird()" class="px-5 py-2 rounded-xl bg-[#FDF0E7] text-[#2E3830] text-xs font-bold">ابدأ القراءة</button>
+        <p style="text-align:left;font-size:10px;opacity:.85">صفحة ${arNum(page)} من ${arNum(604)}${cfg.khatmat ? ' • ختمات ' + arNum(cfg.khatmat) : ''}</p>`;
+      const show = list => {
+        const el = document.getElementById('wird-ayah');
+        if (!el || cfg.wird !== page) return;
+        const a = list[0];
+        let words = a.text.replace(/^\uFEFF/, '').split(' ');
+        if (a.numberInSurah === 1 && a.surah.number !== 1 && words[0].replace(/[^\u0621-\u064A]/g, '') === 'بسم') words = words.slice(4);
+        el.textContent = words.join(' ');
+      };
+      if (pages[page]) show(pages[page]); else getPage(page).then(show).catch(() => {});
+    };
+
+    // ----- الصاحب ساحب: صفين زي الإعدادات -----
+    const roomPrev = drawRoom;
+    drawRoom = function (failed) {
+      roomPrev(failed);
+      if (failed || room) return;
+      const wrap = mainEl().firstElementChild, tiles = wrap.children[1];
+      const row = (f, t) => `<button onclick="pickRoom('${f}')" class="${rowCls}"><span class="font-bold">${t}</span><span>‹</span></button>`;
+      tiles.className = 'app-card rounded-3xl p-4 space-y-2';
+      tiles.innerHTML = row('new', 'إنشاء') + row('join', 'انضمام');
+    };
+
+    // ===== الأذان: ٩ أصوات مع زر إيقاف =====
+    const ADHAN_COUNT = 9;
+    let adhanAudio = null;
+    function stopAdhan() {
+      if (adhanAudio) { adhanAudio.pause(); adhanAudio = null; }
+      const bar = document.getElementById('abar'); if (bar) bar.remove();
+    }
+    playAdhan = function () {
+      stopAdhan(); stopRecite();
+      if (player) player.pause();
+      const a = adhanAudio = player = new Audio(`adhan/${cfg.muezzin || 1}.mp3`);
+      const bar = document.createElement('button');
+      bar.id = 'abar'; bar.textContent = '■ إيقاف الأذان'; bar.onclick = stopAdhan;
+      bar.style.cssText = 'position:absolute;z-index:45;bottom:96px;left:50%;transform:translateX(-50%);padding:10px 20px;border-radius:30px;background:#6D826D;color:#fff;font-size:12px;font-weight:700;white-space:nowrap';
+      document.getElementById('app-viewport').appendChild(bar);
+      a.onended = stopAdhan;
+      a.play().catch(e => { if (a !== adhanAudio) return; stopAdhan(); showToast(e.name === 'NotAllowedError' ? 'المس الشاشة وشغّل الأذان تاني' : 'تعذر تشغيل الأذان'); });
+    };
+    const openSubBase = openSub;
+    openSub = function (p) { stopAdhan(); openSubBase(p); };
+    const tabAdhan = switchTab;
+    window.switchTab = switchTab = function (t) { stopAdhan(); tabAdhan(t); };
+    const accountAdhan = renderQibla;
+    renderQibla = function (c = mainEl()) {
+      accountAdhan(c);
+      if (subPage !== 'muezzin') return;
+      const wrap = c.firstElementChild;
+      wrap.querySelectorAll('button[onclick^="choose(\'muezzin\'"]').forEach(b => b.remove());
+      for (let i = 1; i <= ADHAN_COUNT; i++) wrap.insertAdjacentHTML('beforeend', `<button onclick="choose('muezzin','${i}')" class="w-full flex items-center gap-3 px-3 py-3 rounded-2xl text-xs ${+(cfg.muezzin || 1) === i ? 'sage-surface font-bold' : 'app-secondary'}">أذان ${arNum(i)}</button>`);
+    };
 </script>
 </body>
 </html>
