@@ -2366,6 +2366,84 @@
       wrap.querySelectorAll('button[onclick^="choose(\'muezzin\'"]').forEach(b => b.remove());
       for (let i = 1; i <= ADHAN_COUNT; i++) wrap.insertAdjacentHTML('beforeend', `<button onclick="choose('muezzin','${i}')" class="w-full flex items-center gap-3 px-3 py-3 rounded-2xl text-xs ${+(cfg.muezzin || 1) === i ? 'sage-surface font-bold' : 'app-secondary'}">أذان ${arNum(i)}</button>`);
     };
+
+    // ===== الأذكار تتجدد كل يوم، وبدون مؤقت الصفاء =====
+    function resetAdhkarDaily() {
+      const today = new Date().toDateString();
+      if (store.get('sakinah_adhkar_day', '') === today) return;
+      state.adhkarProgress = {};
+      store.set('sakinah_adhkar', {}); store.set('sakinah_adhkar_day', today);
+    }
+    const adhkarBase = renderAdhkar;
+    renderAdhkar = function (c = mainEl()) {
+      resetAdhkarDaily();
+      adhkarBase(c);
+      const display = document.getElementById('calm-timer-display');
+      if (!display) return;
+      const card = display.closest('.sage-surface');
+      card.querySelector('h3').textContent = 'المسبحة';
+      display.parentElement.remove();
+    };
+
+    // ===== داخل تطبيق الأندرويد (APK) =====
+    const native = window.SakinaNative;
+    if (native) {
+      // مواقيت الشهر الحالي والتالي تُحفظ في الجهاز ليؤذن والتطبيق مقفول
+      async function syncAlarms() {
+        const now = new Date(), times = [];
+        try {
+          for (let k = 0; k < 2; k++) {
+            const d = new Date(now.getFullYear(), now.getMonth() + k, 1);
+            const r = await fetch(`https://api.aladhan.com/v1/calendar/${d.getFullYear()}/${d.getMonth() + 1}?latitude=${cfg.lat}&longitude=${cfg.lng}&method=5&iso8601=true`);
+            const { data } = await r.json();
+            data.forEach(day => state.prayers.forEach(p => {
+              const key = TIME_KEYS[p.name.trim()];
+              if (key === 'Sunrise' || !p.notify) return;
+              const at = Date.parse(day.timings[key].slice(0, 25));
+              if (at > Date.now()) times.push({ at, name: p.name.trim() });
+            }));
+          }
+          native.setAlarms(JSON.stringify({ times, adhan: !!cfg.adhan, notify: !!cfg.notify, muezzin: +(cfg.muezzin || 1) }));
+        } catch (e) {}
+      }
+      function syncWidget() {
+        const page = cfg.wird;
+        getPage(page).then(list => {
+          const a = list[0];
+          let words = a.text.replace(/^\uFEFF/, '').split(' ');
+          if (a.numberInSurah === 1 && a.surah.number !== 1 && words[0].replace(/[^\u0621-\u064A]/g, '') === 'بسم') words = words.slice(4);
+          native.setWidget(words.join(' '), `صفحة ${arNum(page)} من ${arNum(604)}`);
+        }).catch(() => {});
+      }
+      const setCfgApk = setCfg;
+      setCfg = function (k, v) {
+        setCfgApk(k, v);
+        if (['adhan', 'notify', 'muezzin'].includes(k)) syncAlarms();
+        if (k === 'wird') syncWidget();
+      };
+      const toggleBase = togglePrayerNotify;
+      togglePrayerNotify = function (i) { toggleBase(i); syncAlarms(); };
+      const locBase = loadTimes;
+      loadTimes = async function () { await locBase(); syncAlarms(); };
+      checkPrayer = function () {};  // الأذان من النظام نفسه حتى لا يتكرر
+      enableNotifications = async function () { native.openNotificationSettings(); };
+      installApp = function () { native.pinWidget(); };
+      const accountApk = renderQibla;
+      renderQibla = function (c = mainEl()) {
+        accountApk(c);
+        const b = c.querySelector('button[onclick="installApp()"] span');
+        if (b) b.textContent = 'إضافة مربع الورد للشاشة';
+        const p = c.querySelector('button[onclick="enableNotifications()"]');
+        if (p) p.textContent = 'إعدادات إشعارات الموبايل';
+      };
+      sendCard = async function () {
+        const reader = new FileReader();
+        reader.onload = () => native.shareImage(reader.result.split(',')[1]);
+        reader.readAsDataURL(card);
+      };
+      window.openWirdFromWidget = () => { if (!document.getElementById('login') && cfg.token) openWird(); };
+      setTimeout(() => { syncAlarms(); syncWidget(); if (location.hash === '#wird') openWirdFromWidget(); }, 3500);
+    }
 </script>
 </body>
 </html>
