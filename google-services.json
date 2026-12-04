@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "50277198477",
+    "project_id": "sakina-4bf33",
+    "storage_bucket": "sakina-4bf33.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:50277198477:android:ac0ce9bda86238a9f0d0c4",
+        "android_client_info": {
+          "package_name": "app.sakina"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAbNTKS310cLw-UDkUyo3CSb32P0NGt-nY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
