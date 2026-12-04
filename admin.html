@@ -1,0 +1,44 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إدارة سكينة</title>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800&display=swap" rel="stylesheet">
+<style>body{font-family:Tajawal,Tahoma,sans-serif;background:#FDF0E7;color:#2E3830;max-width:420px;margin:auto;padding:24px}
+div.c{background:#F7EFE6;border-radius:18px;padding:12px;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+button{font:inherit;padding:8px 12px;border-radius:12px;border:0;margin:3px;background:#8FA18F;color:#fff}
+#f{display:flex;flex-direction:column;align-items:center;gap:18px;padding-top:50px}#f[hidden]{display:none}
+.logo{width:120px;height:120px;border-radius:34px;background:#F7EFE6;box-shadow:8px 10px 24px #d9cabb,-6px -6px 18px #fff;display:flex;align-items:center;justify-content:center}
+.in{width:100%;display:flex;align-items:center;gap:10px;padding:14px 16px;border-radius:18px;background:#F7EFE6;box-shadow:inset 2px 2px 6px #e0d2c4,0 4px 12px #eaded2;box-sizing:border-box}
+.in input{flex:1;min-width:0;border:0;background:transparent;outline:none;font:inherit}
+#f button{width:100%;padding:14px;border-radius:30px;background:linear-gradient(90deg,#6D826D,#8FA18F);font-weight:700;box-shadow:0 8px 18px #b5c4b5}
+</style></head><body>
+<form id="f"><div class="logo"><svg width="70" height="70" viewBox="0 0 24 24" fill="#8FA18F"><path d="M17,8C8,10 5.9,16.17 3.82,21.34L5.71,22L6.66,19.7C7.14,19.87 7.64,20 8,20C19,20 22,3 22,3C21,5 14,5.25 9,6.25C4,7.25 2,11.5 2,13.5C2,15.5 3.75,17.25 3.75,17.25C7,8 17,8 17,8Z"/></svg></div><b style="font-size:24px">سكينة</b>
+<label class="in" dir="ltr"><svg width="20" height="20" fill="none" stroke="#6D826D" stroke-width="2" viewBox="0 0 24 24"><path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg><input id="em" placeholder="username" autocomplete="username" required></label>
+<label class="in" dir="ltr"><svg width="20" height="20" fill="none" stroke="#6D826D" stroke-width="2" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z"/></svg><input id="p" type="password" placeholder="password" autocomplete="current-password" required></label>
+<button>دخول ←</button></form>
+<p id="e"></p>
+<div id="panel" hidden><button id="re">تحديث</button><button id="out">خروج</button><h3>المسجلين</h3><div id="u"></div><h3>خدمة العملاء</h3><div id="m"></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $=id=>document.getElementById(id), el=(t,x)=>{const n=document.createElement(t);n.textContent=x;return n};
+// تخزين منفصل حتى لا تختلط جلسة الأدمن بجلسة التطبيق
+const SB=supabase.createClient('https://fgrlghmmvmeqxbujfmrp.supabase.co','sb_publishable_esLEji5KpREfazDSISDwGw_bggCOBkw',{auth:{storageKey:'sakinah-admin'}});
+const when=d=>new Date(d).toLocaleString('ar-EG');
+const names={active:'شغال',stopped:'موقوف',banned:'محظور'};
+async function run(q){const{data,error}=await q;if(error){$('e').textContent=error.message;throw error}$('e').textContent='';return data}
+function card(text){const c=el('div',text+'\n');c.className='c';return c}
+function button(t,fn){const b=el('button',t);b.onclick=fn;return b}
+async function load(){
+const users=await run(SB.from('profiles').select('*').order('created_at',{ascending:false}));
+const msgs=await run(SB.from('messages').select('*').order('id',{ascending:false}));
+$('u').replaceChildren(...users.map(u=>{const c=card(u.name+' — '+when(u.created_at)+' — '+names[u.status]);
+for(const[s,t]of[['active','تشغيل'],['stopped','إيقاف'],['banned','حظر']])c.append(button(t,async()=>{if(s==='banned'&&!confirm('حظر '+u.name+'؟'))return;await run(SB.from('profiles').update({status:s}).eq('id',u.id));load()}));
+c.append(button('مسح',async()=>{if(!confirm('مسح '+u.name+' نهائيًا؟'))return;await run(SB.rpc('admin_delete_user',{p_id:u.id}));load()}));return c}));
+$('m').replaceChildren(...msgs.map(m=>{const u=users.find(x=>x.id===m.user_id);const c=card((m.from_admin?'ردك على ':'')+(u?u.name:'')+' — '+when(m.created_at)+'\n'+m.body);
+if(!m.from_admin)c.append(button('رد',async()=>{const t=(prompt('اكتب الرد')||'').trim();if(!t)return;await run(SB.from('messages').insert({user_id:m.user_id,body:t,from_admin:true}));load()}));
+c.append(button('مسح الرسالة',async()=>{if(!confirm('مسح الرسالة؟'))return;await run(SB.from('messages').delete().eq('id',m.id));load()}));return c}))}
+async function enter(){if(await run(SB.rpc('is_admin'))!==true){await SB.auth.signOut();$('e').textContent='الحساب ده مش أدمن';return}$('f').hidden=true;$('panel').hidden=false;load()}
+$('f').onsubmit=async e=>{e.preventDefault();const u=$('em').value.trim();let email=u;
+if(!u.includes('@')){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(u.replace(/\s+/g,' ').toLowerCase()));email='u'+[...new Uint8Array(h)].slice(0,16).map(b=>b.toString(16).padStart(2,'0')).join('')+'@sakinah.app'}
+const{error}=await SB.auth.signInWithPassword({email,password:$('p').value});if(error){$('e').textContent='الاسم أو الرقم السري غلط';return}enter()};
+$('re').onclick=load;
+$('out').onclick=async()=>{await SB.auth.signOut();location.reload()};
+SB.auth.getSession().then(({data})=>{if(data.session)enter()});
+</script></body></html>
