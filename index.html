@@ -158,6 +158,19 @@
       background-image: radial-gradient(circle at 20% 20%, rgba(143, 161, 143, 0.08) 0%, transparent 50%),
                         radial-gradient(circle at 80% 70%, rgba(184, 155, 126, 0.08) 0%, transparent 50%);
     }
+
+    /* شاشات اللمس (موبايل/تابلت): بدون إطار هاتف */
+    @media (pointer: coarse) {
+      body { padding: 0 !important; }
+      .phone-chassis {
+        width: min(100vw, 760px);
+        height: 100vh; height: 100dvh;
+        padding: 0; border-radius: 0;
+        background: none; box-shadow: none;
+      }
+      .phone-chassis > .absolute { display: none !important; }
+      .phone-screen { border-radius: 0; height: 100%; }
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col items-center justify-center p-0 sm:p-4">
@@ -2444,6 +2457,26 @@
       window.openWirdFromWidget = () => { if (!document.getElementById('login') && cfg.token) openWird(); };
       setTimeout(() => { syncAlarms(); syncWidget(); if (location.hash === '#wird') openWirdFromWidget(); }, 3500);
     }
+
+  // ===== شريط «حمّل التطبيق» (متصفح أندرويد فقط) =====
+  (function () {
+    try {
+      if (window.SakinaNative) return;                       // جوه الـ APK
+      if (!/Android/i.test(navigator.userAgent)) return;     // مش أندرويد
+      if (window.matchMedia('(display-mode: standalone)').matches) return;
+      if (localStorage.getItem('dlBarClosed')) return;
+    } catch (e) { return; }
+    const bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:90px;width:min(92vw,420px);z-index:9999;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:18px;background:#8FA18F;color:#fff;font:700 13px Tajawal,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.25)';
+    bar.innerHTML = '<span style="flex:1">حمّل تطبيق سكينة لأندرويد</span>' +
+      '<a href="https://github.com/kareem9ahmed92007-dev/-Sakinah/releases/latest/download/Sakina.apk" style="background:#fff;color:#2E3830;padding:6px 14px;border-radius:12px;text-decoration:none">حمّل</a>' +
+      '<button aria-label="إغلاق" style="background:none;border:0;color:#fff;font-size:18px;cursor:pointer">✕</button>';
+    bar.querySelector('button').onclick = () => {
+      try { localStorage.setItem('dlBarClosed', '1'); } catch (e) {}
+      bar.remove();
+    };
+    document.body.appendChild(bar);
+  })();
 </script>
 </body>
 </html>
