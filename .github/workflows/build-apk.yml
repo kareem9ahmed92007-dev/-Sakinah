@@ -83,6 +83,8 @@ jobs:
               <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="wird"/>
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.NOTIFICATION_PREFERENCES"/></intent-filter>
+                <intent-filter><action android:name="android.intent.action.APPLICATION_PREFERENCES"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
               </activity>
               <receiver android:name=".AlarmReceiver" android:exported="false"/>
               <receiver android:name=".BootReceiver" android:exported="true">
@@ -116,6 +118,11 @@ jobs:
           <shape xmlns:android="http://schemas.android.com/apk/res/android">
             <solid android:color="#8FA18F"/><corners android:radius="24dp"/>
           </shape>
+          SAKINA_EOF
+          cat > android/app/src/main/res/drawable/ic_stat.xml <<'SAKINA_EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFF" android:pathData="M17,8C8,10 5.9,16.17 3.82,21.34L5.71,22L6.66,19.7C7.14,19.87 7.64,20 8,20C19,20 22,3 22,3C21,5 14,5.25 9,6.25C4,7.25 2,11.5 2,13.5C2,15.5 3.75,17.25 3.75,17.25C7,8 17,8 17,8Z"/>
+          </vector>
           SAKINA_EOF
           mkdir -p "android/$(dirname app/src/main/res/layout/wird_widget.xml)"
           cat > android/app/src/main/res/layout/wird_widget.xml <<'SAKINA_EOF'
@@ -153,27 +160,54 @@ jobs:
             WebView web;
             private String base;
 
-            // يراقب أي صوت في الصفحة ويبلّغ الخدمة عشان القرآن يكمل في الخلفية
+            private boolean openSettings;
+
+            private static boolean wantsSettings(Intent i) {
+              return i != null && (i.hasCategory("android.intent.category.NOTIFICATION_PREFERENCES")
+                  || "android.intent.action.APPLICATION_PREFERENCES".equals(i.getAction()));
+            }
+
+            // يراقب صوت القرآن في الصفحة ويبلّغ خدمة التشغيل، ويوفر أوامر التحكم من الإشعار
             private static final String HOOK =
                 "(function(){if(window.__bg)return;window.__bg=1;"
                 + "var P=HTMLMediaElement.prototype,op=P.play;"
+                + "function isQ(a){return (a.src||'').indexOf('islamic.network')>-1}"
+                + "function info(a){try{"
+                + "var m=/\\/([^\\/]+)\\/(\\d+)\\.mp3/.exec(a.src),n=m?+m[2]:0,rid=m?m[1]:'';"
+                + "var s=document.querySelector('[data-a=\"'+n+'\"]'),t='القرآن الكريم';"
+                + "if(s)t='سورة '+NAMES[+s.dataset.s-1]+' • آية '+arNum(s.dataset.n);"
+                + "var r=null;for(var i=0;i<ALL_RECITERS.length;i++)if(ALL_RECITERS[i][0]===rid)r=ALL_RECITERS[i];"
+                + "SakinaNative.mediaInfo(t,r?r[1]:'');"
+                + "}catch(e){SakinaNative.mediaInfo('القرآن الكريم','')}}"
+                + "function st(a,p){SakinaNative.mediaState(p,Math.floor((a.currentTime||0)*1000),isFinite(a.duration)?Math.floor(a.duration*1000):0)}"
                 + "function att(a){if(a.__bg)return;a.__bg=1;"
-                + "a.addEventListener('playing',function(){SakinaNative.mediaState(true)});"
-                + "a.addEventListener('pause',function(){SakinaNative.mediaState(false)});"
-                + "a.addEventListener('ended',function(){SakinaNative.mediaState(false)});}"
+                + "a.addEventListener('playing',function(){if(!isQ(a))return;info(a);st(a,true)});"
+                + "a.addEventListener('pause',function(){if(isQ(a))st(a,false)});"
+                + "a.addEventListener('ended',function(){if(isQ(a))st(a,false)});"
+                + "a.addEventListener('loadedmetadata',function(){if(isQ(a)&&!a.paused)st(a,true)});}"
                 + "P.play=function(){att(this);return op.apply(this,arguments)};"
-                + "window.__sakinaPause=function(){try{if(typeof stopRecite==='function')stopRecite();"
-                + "if(typeof voice!=='undefined')voice.pause();}catch(e){}};"
+                + "window.__sakinaPause=function(){try{if(typeof stopRecite==='function')stopRecite();voice.pause()}catch(e){}};"
+                + "window.__sakinaPlay=function(){try{voice.play()}catch(e){}};"
+                + "window.__sakinaHold=function(){try{voice.pause()}catch(e){}};"
+                + "window.__sakinaToggle=function(){try{if(voice.paused)voice.play();else voice.pause()}catch(e){}};"
+                + "window.__sakinaGo=function(d){try{"
+                + "var m=/\\/(\\d+)\\.mp3/.exec(voice.src),n=(typeof reciting!=='undefined'&&reciting)?reciting.n:(m?+m[1]:0);"
+                + "n+=d;if(n<1||n>6236)return;"
+                + "var s=document.querySelector('[data-a=\"'+n+'\"]'),sur=s?+s.dataset.s:0;"
+                + "if(!sur&&typeof surahMeta!=='undefined'&&surahMeta){for(var i=0;i<surahMeta.length;i++){"
+                + "if(n>=surahMeta[i].first&&n<surahMeta[i].first+surahMeta[i].count){sur=i+1;break}}}"
+                + "if(sur)startRecite(n,sur)}catch(e){}};"
                 + "})();";
 
-            static void pausePlayback() {
+            static void runJs(final String js) {
               final MainActivity a = current;
-              if (a != null) a.runOnUiThread(() -> a.web.evaluateJavascript("window.__sakinaPause&&__sakinaPause()", null));
+              if (a != null) a.runOnUiThread(() -> a.web.evaluateJavascript(js, null));
             }
 
             @Override protected void onCreate(Bundle state) {
               super.onCreate(state);
               current = this;
+              openSettings = wantsSettings(getIntent());
               base = getString(R.string.base_url);
               web = new WebView(this);
               setContentView(web);
@@ -187,6 +221,7 @@ jobs:
               web.setWebViewClient(new WebViewClient() {
                 @Override public void onPageFinished(WebView v, String u) {
                   v.evaluateJavascript(HOOK, null);
+                  if (openSettings) { openSettings = false; v.evaluateJavascript("window.switchTab&&switchTab('qibla')", null); }
                 }
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                   if (r.getUrl().toString().startsWith(base)) return false;
@@ -251,10 +286,12 @@ jobs:
             @Override protected void onNewIntent(Intent i) {
               super.onNewIntent(i);
               if (i.getBooleanExtra("wird", false)) web.evaluateJavascript("window.openWirdFromWidget&&openWirdFromWidget()", null);
+              if (wantsSettings(i)) web.evaluateJavascript("window.switchTab&&switchTab('qibla')", null);
             }
 
             @Override protected void onDestroy() {
               if (current == this) current = null;
+              if (isFinishing()) stopService(new Intent(this, MediaService.class));
               super.onDestroy();
             }
 
@@ -268,15 +305,18 @@ jobs:
             }
 
             class Bridge {
-              @JavascriptInterface public void mediaState(boolean playing) {
+              @JavascriptInterface public void mediaInfo(String t, String a) {
+                MediaService.title = t;
+                MediaService.artist = a;
+              }
+              @JavascriptInterface public void mediaState(boolean playing, int pos, int dur) {
+                MediaService.playing = playing;
+                MediaService.pos = pos;
+                MediaService.dur = dur;
                 MediaService s = MediaService.instance;
-                if (playing) {
-                  if (s != null) s.keepAlive();
-                  else {
-                    try { startForegroundService(new Intent(MainActivity.this, MediaService.class)); } catch (Exception ignored) {}
-                  }
-                } else if (s != null) {
-                  s.lingerThenStop();
+                if (s != null) s.refresh();
+                else if (playing) {
+                  try { startForegroundService(new Intent(MainActivity.this, MediaService.class)); } catch (Exception ignored) {}
                 }
               }
               @JavascriptInterface public String fcmToken() {
@@ -320,44 +360,143 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.content.pm.ServiceInfo;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.drawable.Icon;
+          import android.media.MediaMetadata;
+          import android.media.session.MediaSession;
+          import android.media.session.PlaybackState;
           import android.net.wifi.WifiManager;
           import android.os.*;
 
-          // خدمة تبقي التطبيق حيًا طالما القرآن شغال، حتى لو خرجت من التطبيق أو قفلت الشاشة
+          // مشغل القرآن في الخلفية: بطاقة تحكم زي Spotify (السابق / تشغيل وإيقاف / التالي)
           public class MediaService extends Service {
             static volatile MediaService instance;
+            static volatile String title = "القرآن الكريم", artist = "";
+            static volatile int pos = 0, dur = 0;
+            static volatile boolean playing = false;
+
             private final Handler h = new Handler(Looper.getMainLooper());
             private final Runnable quit = () -> stopSelf();
+            private final Runnable showPaused = () -> { render(false); h.postDelayed(quit, 10 * 60 * 1000L); };
+            private MediaSession session;
+            private Bitmap art;
+            private boolean foreground = false;
             private PowerManager.WakeLock wake;
             private WifiManager.WifiLock wifi;
 
-            void keepAlive() { h.removeCallbacks(quit); }
-            // بين الآيات بيحصل إيقاف لحظي، فنستنى قبل ما نقفل الخدمة
-            void lingerThenStop() { h.removeCallbacks(quit); h.postDelayed(quit, 20000); }
+            // تُستدعى من الصفحة كل ما حالة الصوت تتغير
+            void refresh() { h.post(this::apply); }
+
+            private void apply() {
+              h.removeCallbacks(quit);
+              h.removeCallbacks(showPaused);
+              if (playing) render(true);
+              else h.postDelayed(showPaused, 1500);   // بين الآيات بيحصل إيقاف لحظي، فنستنى شوية
+            }
+
+            @Override public void onCreate() {
+              super.onCreate();
+              instance = this;
+              getSystemService(NotificationManager.class).createNotificationChannel(
+                  new NotificationChannel("quran", "تشغيل القرآن", NotificationManager.IMPORTANCE_LOW));
+              try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inScaled = false;
+                Bitmap b = BitmapFactory.decodeResource(getResources(), R.drawable.icon, o);
+                if (b != null) art = Bitmap.createScaledBitmap(b, 320, 320, true);
+              } catch (Exception ignored) {}
+              session = new MediaSession(this, "Sakina");
+              session.setSessionActivity(PendingIntent.getActivity(this, 7,
+                  new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE));
+              session.setCallback(new MediaSession.Callback() {
+                @Override public void onPlay() { MainActivity.runJs("window.__sakinaPlay&&__sakinaPlay()"); }
+                @Override public void onPause() { MainActivity.runJs("window.__sakinaHold&&__sakinaHold()"); }
+                @Override public void onSkipToNext() { MainActivity.runJs("window.__sakinaGo&&__sakinaGo(1)"); }
+                @Override public void onSkipToPrevious() { MainActivity.runJs("window.__sakinaGo&&__sakinaGo(-1)"); }
+              });
+              session.setActive(true);
+            }
 
             @Override public int onStartCommand(Intent i, int flags, int id) {
-              instance = this;
-              if (i != null && "stop".equals(i.getAction())) {
-                MainActivity.pausePlayback();
+              String a = i == null ? null : i.getAction();
+              if ("close".equals(a)) {
+                MainActivity.runJs("window.__sakinaPause&&__sakinaPause()");
                 stopSelf();
-                return START_NOT_STICKY;
+              } else if ("prev".equals(a)) {
+                MainActivity.runJs("window.__sakinaGo&&__sakinaGo(-1)");
+              } else if ("next".equals(a)) {
+                MainActivity.runJs("window.__sakinaGo&&__sakinaGo(1)");
+              } else if ("toggle".equals(a)) {
+                MainActivity.runJs("window.__sakinaToggle&&__sakinaToggle()");
+              } else {
+                // أول تشغيل: لازم نعمل startForeground فورًا
+                playing = true;
+                h.removeCallbacks(quit);
+                h.removeCallbacks(showPaused);
+                render(true);
               }
-              h.removeCallbacks(quit);
-              NotificationManager nm = getSystemService(NotificationManager.class);
-              nm.createNotificationChannel(new NotificationChannel("quran", "تشغيل القرآن", NotificationManager.IMPORTANCE_LOW));
+              return START_NOT_STICKY;
+            }
+
+            private PendingIntent act(String action, int code) {
+              return PendingIntent.getService(this, code, new Intent(this, MediaService.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
+            }
+
+            private void updateSession(boolean play) {
+              MediaMetadata.Builder m = new MediaMetadata.Builder()
+                  .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                  .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                  .putString(MediaMetadata.METADATA_KEY_ALBUM, "Sakina");
+              if (art != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+              if (dur > 0) m.putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
+              session.setMetadata(m.build());
+              session.setPlaybackState(new PlaybackState.Builder()
+                  .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                      | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                  .setState(play ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, play ? 1f : 0f)
+                  .build());
+            }
+
+            private Notification build(boolean play) {
               PendingIntent open = PendingIntent.getActivity(this, 7,
                   new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
-              PendingIntent stop = PendingIntent.getService(this, 8,
-                  new Intent(this, MediaService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
-              Notification n = new Notification.Builder(this, "quran")
-                  .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Sakina")
-                  .setContentText("القرآن الكريم يعمل في الخلفية")
-                  .setContentIntent(open).setOngoing(true)
-                  .addAction(new Notification.Action.Builder(null, "إيقاف", stop).build())
-                  .setStyle(new Notification.MediaStyle().setShowActionsInCompactView(0))
-                  .build();
-              if (Build.VERSION.SDK_INT >= 29) startForeground(11, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-              else startForeground(11, n);
+              Notification.Builder b = new Notification.Builder(this, "quran")
+                  .setSmallIcon(R.drawable.ic_stat)
+                  .setColor(0xFF6D826D).setColorized(true)
+                  .setContentTitle(title).setContentText(artist)
+                  .setContentIntent(open).setDeleteIntent(act("close", 12))
+                  .setOngoing(play).setOnlyAlertOnce(true).setShowWhen(false)
+                  .setSettingsText("إعدادات سكينة")
+                  .setVisibility(Notification.VISIBILITY_PUBLIC)
+                  .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_previous), "السابق", act("prev", 13)).build())
+                  .addAction(new Notification.Action.Builder(Icon.createWithResource(this,
+                      play ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play), play ? "إيقاف مؤقت" : "تشغيل", act("toggle", 14)).build())
+                  .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_next), "التالي", act("next", 15)).build())
+                  .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+              if (art != null) b.setLargeIcon(art);
+              return b.build();
+            }
+
+            private void render(boolean play) {
+              updateSession(play);
+              Notification n = build(play);
+              NotificationManager nm = getSystemService(NotificationManager.class);
+              if (play) {
+                try {
+                  if (Build.VERSION.SDK_INT >= 29) startForeground(11, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                  else startForeground(11, n);
+                  foreground = true;
+                } catch (Exception e) { nm.notify(11, n); }
+                grabLocks();
+              } else {
+                if (foreground) { stopForeground(Service.STOP_FOREGROUND_DETACH); foreground = false; }
+                nm.notify(11, n);   // بعد الإيقاف تبقى البطاقة وتقدر تشيلها بالسحب
+                freeLocks();
+              }
+            }
+
+            private void grabLocks() {
               try {
                 if (wake == null) {
                   wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sakina:quran");
@@ -368,14 +507,20 @@ jobs:
                   if (wm != null) { wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "sakina:quran"); wifi.acquire(); }
                 }
               } catch (Exception ignored) {}
-              return START_NOT_STICKY;
             }
 
-            @Override public void onDestroy() {
-              h.removeCallbacks(quit);
+            private void freeLocks() {
               try { if (wake != null && wake.isHeld()) wake.release(); } catch (Exception ignored) {}
               try { if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception ignored) {}
               wake = null; wifi = null;
+            }
+
+            @Override public void onDestroy() {
+              h.removeCallbacksAndMessages(null);
+              freeLocks();
+              if (session != null) { session.setActive(false); session.release(); }
+              getSystemService(NotificationManager.class).cancel(11);
+              playing = false;
               if (instance == this) instance = null;
               super.onDestroy();
             }
@@ -470,6 +615,8 @@ jobs:
 
           import android.app.*;
           import android.content.Intent;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
           import android.media.*;
           import android.net.Uri;
           import android.os.IBinder;
@@ -483,13 +630,29 @@ jobs:
               boolean adhan = i.getBooleanExtra("adhan", false);
               String name = i.getStringExtra("name");
               NotificationManager nm = getSystemService(NotificationManager.class);
-              nm.createNotificationChannel(new NotificationChannel("adhan", "الأذان", NotificationManager.IMPORTANCE_LOW));
-              nm.createNotificationChannel(new NotificationChannel("prayer", "مواقيت الصلاة", NotificationManager.IMPORTANCE_HIGH));
+              // الصوت بييجي من المشغّل نفسه، فالقناة بدون صوت لكن ظاهرة فوق في الإشعارات المهمة
+              NotificationChannel ca = new NotificationChannel("adhan2", "الأذان", NotificationManager.IMPORTANCE_HIGH);
+              ca.setSound(null, null);
+              ca.enableVibration(false);
+              ca.setShowBadge(false);
+              nm.createNotificationChannel(ca);
+              nm.createNotificationChannel(new NotificationChannel("prayer2", "مواقيت الصلاة", NotificationManager.IMPORTANCE_HIGH));
               PendingIntent open = PendingIntent.getActivity(this, 3, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
               PendingIntent stop = PendingIntent.getService(this, 4, new Intent(this, AdhanService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
-              Notification.Builder b = new Notification.Builder(this, adhan ? "adhan" : "prayer")
-                  .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Sakina")
-                  .setContentText("حان وقت صلاة " + name).setContentIntent(open);
+              Bitmap art = null;
+              try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inScaled = false;
+                Bitmap bm = BitmapFactory.decodeResource(getResources(), R.drawable.icon, o);
+                if (bm != null) art = Bitmap.createScaledBitmap(bm, 192, 192, true);
+              } catch (Exception ignored) {}
+              Notification.Builder b = new Notification.Builder(this, adhan ? "adhan2" : "prayer2")
+                  .setSmallIcon(R.drawable.ic_stat).setColor(0xFF6D826D).setColorized(true)
+                  .setContentTitle("حان وقت صلاة " + name)
+                  .setContentText(adhan ? "الأذان يُرفع الآن" : "حان الآن موعد الصلاة")
+                  .setCategory(Notification.CATEGORY_ALARM).setShowWhen(true)
+                  .setContentIntent(open);
+              if (art != null) b.setLargeIcon(art);
               if (adhan) b.addAction(new Notification.Action.Builder(null, "إيقاف الأذان", stop).build()).setDeleteIntent(stop);
               startForeground(10, b.build());
               if (!adhan) { stopForeground(STOP_FOREGROUND_DETACH); stopSelf(); return START_NOT_STICKY; }
