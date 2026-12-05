@@ -43,8 +43,8 @@ jobs:
                   applicationId "app.sakina"
                   minSdk 26
                   targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode 2
+                  versionName "1.1"
                   resValue "string", "base_url", System.getenv("SAKINA_URL")
               }
               signingConfigs {
@@ -93,6 +93,7 @@ jobs:
                 </intent-filter>
               </receiver>
               <service android:name=".AdhanService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
+              <service android:name=".MediaService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
               <service android:name=".SakinaMessagingService" android:exported="false">
                 <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
               </service>
@@ -147,11 +148,31 @@ jobs:
           import java.io.OutputStream;
 
           public class MainActivity extends Activity {
-            private WebView web;
+            static MainActivity current;
+            WebView web;
             private String base;
+
+            // يراقب أي صوت في الصفحة ويبلّغ الخدمة عشان القرآن يكمل في الخلفية
+            private static final String HOOK =
+                "(function(){if(window.__bg)return;window.__bg=1;"
+                + "var P=HTMLMediaElement.prototype,op=P.play;"
+                + "function att(a){if(a.__bg)return;a.__bg=1;"
+                + "a.addEventListener('playing',function(){SakinaNative.mediaState(true)});"
+                + "a.addEventListener('pause',function(){SakinaNative.mediaState(false)});"
+                + "a.addEventListener('ended',function(){SakinaNative.mediaState(false)});}"
+                + "P.play=function(){att(this);return op.apply(this,arguments)};"
+                + "window.__sakinaPause=function(){try{if(typeof stopRecite==='function')stopRecite();"
+                + "if(typeof voice!=='undefined')voice.pause();}catch(e){}};"
+                + "})();";
+
+            static void pausePlayback() {
+              final MainActivity a = current;
+              if (a != null) a.runOnUiThread(() -> a.web.evaluateJavascript("window.__sakinaPause&&__sakinaPause()", null));
+            }
 
             @Override protected void onCreate(Bundle state) {
               super.onCreate(state);
+              current = this;
               base = getString(R.string.base_url);
               web = new WebView(this);
               setContentView(web);
@@ -160,8 +181,12 @@ jobs:
               s.setDomStorageEnabled(true);
               s.setGeolocationEnabled(true);
               s.setMediaPlaybackRequiresUserGesture(false);
+              web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
               web.addJavascriptInterface(new Bridge(), "SakinaNative");
               web.setWebViewClient(new WebViewClient() {
+                @Override public void onPageFinished(WebView v, String u) {
+                  v.evaluateJavascript(HOOK, null);
+                }
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                   if (r.getUrl().toString().startsWith(base)) return false;
                   try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (Exception ignored) {}
@@ -188,6 +213,11 @@ jobs:
               if (i.getBooleanExtra("wird", false)) web.evaluateJavascript("window.openWirdFromWidget&&openWirdFromWidget()", null);
             }
 
+            @Override protected void onDestroy() {
+              if (current == this) current = null;
+              super.onDestroy();
+            }
+
             @Override public void onBackPressed() {
               if (web.canGoBack()) web.goBack(); else moveTaskToBack(true);
             }
@@ -198,6 +228,17 @@ jobs:
             }
 
             class Bridge {
+              @JavascriptInterface public void mediaState(boolean playing) {
+                MediaService s = MediaService.instance;
+                if (playing) {
+                  if (s != null) s.keepAlive();
+                  else {
+                    try { startForegroundService(new Intent(MainActivity.this, MediaService.class)); } catch (Exception ignored) {}
+                  }
+                } else if (s != null) {
+                  s.lingerThenStop();
+                }
+              }
               @JavascriptInterface public String fcmToken() {
                 return getSharedPreferences("sakina", MODE_PRIVATE).getString("fcm", "");
               }
@@ -229,6 +270,77 @@ jobs:
                 } catch (Exception ignored) {}
               }
             }
+          }
+          SAKINA_EOF
+          mkdir -p "android/$(dirname app/src/main/java/app/sakina/MediaService.java)"
+          cat > android/app/src/main/java/app/sakina/MediaService.java <<'SAKINA_EOF'
+          package app.sakina;
+
+          import android.app.*;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.net.wifi.WifiManager;
+          import android.os.*;
+
+          // خدمة تبقي التطبيق حيًا طالما القرآن شغال، حتى لو خرجت من التطبيق أو قفلت الشاشة
+          public class MediaService extends Service {
+            static volatile MediaService instance;
+            private final Handler h = new Handler(Looper.getMainLooper());
+            private final Runnable quit = () -> stopSelf();
+            private PowerManager.WakeLock wake;
+            private WifiManager.WifiLock wifi;
+
+            void keepAlive() { h.removeCallbacks(quit); }
+            // بين الآيات بيحصل إيقاف لحظي، فنستنى قبل ما نقفل الخدمة
+            void lingerThenStop() { h.removeCallbacks(quit); h.postDelayed(quit, 20000); }
+
+            @Override public int onStartCommand(Intent i, int flags, int id) {
+              instance = this;
+              if (i != null && "stop".equals(i.getAction())) {
+                MainActivity.pausePlayback();
+                stopSelf();
+                return START_NOT_STICKY;
+              }
+              h.removeCallbacks(quit);
+              NotificationManager nm = getSystemService(NotificationManager.class);
+              nm.createNotificationChannel(new NotificationChannel("quran", "تشغيل القرآن", NotificationManager.IMPORTANCE_LOW));
+              PendingIntent open = PendingIntent.getActivity(this, 7,
+                  new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
+              PendingIntent stop = PendingIntent.getService(this, 8,
+                  new Intent(this, MediaService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
+              Notification n = new Notification.Builder(this, "quran")
+                  .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Sakina")
+                  .setContentText("القرآن الكريم يعمل في الخلفية")
+                  .setContentIntent(open).setOngoing(true)
+                  .addAction(new Notification.Action.Builder(null, "إيقاف", stop).build())
+                  .setStyle(new Notification.MediaStyle().setShowActionsInCompactView(0))
+                  .build();
+              if (Build.VERSION.SDK_INT >= 29) startForeground(11, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+              else startForeground(11, n);
+              try {
+                if (wake == null) {
+                  wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sakina:quran");
+                  wake.acquire(4 * 60 * 60 * 1000L);
+                }
+                if (wifi == null) {
+                  WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                  if (wm != null) { wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "sakina:quran"); wifi.acquire(); }
+                }
+              } catch (Exception ignored) {}
+              return START_NOT_STICKY;
+            }
+
+            @Override public void onDestroy() {
+              h.removeCallbacks(quit);
+              try { if (wake != null && wake.isHeld()) wake.release(); } catch (Exception ignored) {}
+              try { if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception ignored) {}
+              wake = null; wifi = null;
+              if (instance == this) instance = null;
+              super.onDestroy();
+            }
+
+            @Override public IBinder onBind(Intent i) { return null; }
           }
           SAKINA_EOF
           mkdir -p "android/$(dirname app/src/main/java/app/sakina/SakinaMessagingService.java)"
