@@ -2,6 +2,45 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: https://cdn.islamic.network; connect-src 'self' https://fgrlghmmvmeqxbujfmrp.supabase.co wss://fgrlghmmvmeqxbujfmrp.supabase.co https://api.aladhan.com https://api.alquran.cloud https://cdn.islamic.network; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="copyright" content="© 2026 Sakina. جميع حقوق تصميم وكود التطبيق محفوظة. All rights reserved.">
+<!-- © 2026 Sakina. جميع حقوق تصميم وكود التطبيق محفوظة. All rights reserved. | build 2026-12-06 v9 -->
+<script>if (top !== self) { document.documentElement.hidden = true; try { top.location = self.location; } catch (e) {} }</script>
+<script>
+// لو الصفحة فضلت فاضية، بنكتب سبب المشكلة على الشاشة
+(function () {
+  const log = [], add = s => log.push(String(s).slice(0, 180));
+  addEventListener('securitypolicyviolation', e => add('CSP: ' + e.violatedDirective + ' ' + e.blockedURI));
+  addEventListener('error', e => { const t = e.target; if (t && t !== window && (t.src || t.href)) add('فشل تحميل: ' + (t.src || t.href)); else add('خطأ: ' + e.message + ' (سطر ' + e.lineno + ')'); }, true);
+  addEventListener('unhandledrejection', e => add('خطأ: ' + ((e.reason && e.reason.message) || e.reason)));
+  const ready = () => { const m = document.getElementById('main-content'); return document.getElementById('login') || (m && m.innerText.trim().length > 15); };
+  let box;
+  setTimeout(function check() {
+    if (ready()) { if (box) box.remove(); return; }
+    if (!box && document.body) {
+      box = document.createElement('div');
+      box.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#FDF0E7;color:#2E3830;padding:24px;font:14px/1.9 sans-serif;direction:rtl;overflow:auto;white-space:pre-wrap';
+      document.body.appendChild(box);
+    }
+    if (box) box.textContent = 'فيه مشكلة في تحميل التطبيق. صوّر الشاشة دي وابعتها.\n\n' + (log.join('\n') || '(مفيش تفاصيل)');
+    setTimeout(check, 1500);
+  }, 10000);
+})();
+</script>
+<script>
+// أي نص جاي من مواقع المصحف والمواقيت بنشيل منه علامات HTML
+(function () {
+  const json = Response.prototype.json;
+  const NUM = ['number', 'numberInSurah', 'page', 'juz', 'hizbQuarter', 'numberOfAyahs'];
+  const clean = v => typeof v === 'string' ? v.replace(/[<>]/g, '').replace(/"/g, '”') : Array.isArray(v) ? v.map(x => clean(x))
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, NUM.includes(k) && typeof x === 'string' ? Number(x) || 0 : clean(x)])) : v;
+  Response.prototype.json = async function () {
+    const data = await json.call(this);
+    return /^https:\/\/api\.(alquran\.cloud|aladhan\.com)\//.test(this.url) ? clean(data) : data;
+  };
+})();
+</script>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1430,7 +1469,7 @@
       if (!text) return;
       if (!online) return showToast('خدمة العملاء تحتاج تشغيل السيرفر');
       try { await api('support', { text }); closeSheet(); showToast('وصلت رسالتك'); }
-      catch (e) { showToast('تعذر الإرسال'); }
+      catch (e) { showToast(e.status === 429 ? e.message : 'تعذر الإرسال'); }
     }
     function openSupport() {
       openSheet(`<div class="space-y-3"><h3 class="text-sm font-bold">خدمة العملاء</h3>
@@ -1512,8 +1551,9 @@
       if (!p) { await SB.auth.signOut(); throw fail(401, 'سجل من جديد'); }
       assertActive(p);
       if (path === 'support') {
-        const { error } = await SB.from('messages').insert({ user_id: id, body: body.text });
+        const { data, error } = await SB.from('messages').insert({ user_id: id, body: body.text }).select('id');
         if (error) throw error;
+        if (!data.length) throw fail(429, 'وصلت للحد الأقصى من الرسايل. جرب بعد شوية');
       }
       return p;
     };
@@ -1534,28 +1574,39 @@
 
     // ===== اسم + رقم سري =====
     if (cfg.token !== 'v2') cfg.token = '';
+    // الأسماء بتفرّق بين الحروف الكبيرة والصغيرة. الصيغة القديمة (lowercase) بنجربها كمان عشان الحسابات القديمة
     const normName = n => n.trim().replace(/\s+/g, ' ').toLowerCase();
-    async function nameEmail(n) {
-      const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normName(n)));
+    const exactName = n => n.trim().replace(/\s+/g, ' ');
+    async function nameEmail(n, legacy) {
+      const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(legacy ? normName(n) : exactName(n)));
       return 'u' + [...new Uint8Array(h)].slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('') + '@sakinah.app';
     }
     const baseApi = api;
     api = async function (path, body) {
       if (path !== 'register') return baseApi(path, body);
       if (!SB) throw new Error('offline');
-      const name = body.name.trim().replace(/\s+/g, ' '), email = await nameEmail(name), password = body.pin;
+      const name = body.name.trim().replace(/\s+/g, ' '), email = await nameEmail(name), legacyEmail = await nameEmail(name, true), password = body.pin;
+      if (/[\u0000-\u001F\u007F\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF<>]/.test(name)) throw fail(400, 'الرموز غير مسموحة');
       await SB.auth.signOut();
-      let { data, error } = await SB.auth.signInWithPassword({ email, password });
-      if (error) {
+      let data, error;
+      if (body.mode === 'new') {
         ({ data, error } = await SB.auth.signUp({ email, password }));
-        if (error) throw fail(400, /registered/i.test(error.message) ? 'الرقم السري غلط، أو الاسم ده لحد تاني' : 'تعذر التسجيل: ' + error.message);
+        if (error) throw fail(400, /registered/i.test(error.message) ? 'الاسم ده مستخدم قبل كده' : 'تعذر التسجيل: ' + error.message);
         if (!data.session) throw fail(400, 'لازم تقفل Confirm email في Supabase');
+      } else {
+        ({ data, error } = await SB.auth.signInWithPassword({ email, password }));
+        if (error && legacyEmail !== email) ({ data, error } = await SB.auth.signInWithPassword({ email: legacyEmail, password }));
+        if (error) throw fail(400, 'الاسم أو الرقم السري غلط');
       }
       const id = data.user.id, p = await myProfile(id);
       if (!p) {
         const r = await SB.from('profiles').insert({ id, name });
-        if (r.error) { await SB.auth.signOut(); throw fail(400, r.error.code === '23505' ? 'الاسم ده مستخدم' : 'تعذر التسجيل'); }
-      } else assertActive(p);
+        if (r.error) { await SB.auth.signOut(); throw fail(400, r.error.code === '23505' ? 'الاسم ده مستخدم قبل كده' : /bad name/i.test(r.error.message || '') ? 'الرموز غير مسموحة' : 'تعذر التسجيل'); }
+      } else {
+        // لازم الاسم يطابق بالظبط (ALI غير ali)
+        if (p.name.trim().replace(/\s+/g, ' ') !== name) { await SB.auth.signOut(); throw fail(400, 'الاسم أو الرقم السري غلط'); }
+        assertActive(p);
+      }
       return { token: 'v2' };
     };
     const baseLogin = showLogin;
@@ -1571,12 +1622,18 @@
       passBox.querySelector('path').setAttribute('d', 'M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z');
       nameBox.after(passBox);
       passBox.insertAdjacentHTML('afterend', '<p style="font-size:11px;opacity:.6;margin:-8px 0">الرقم السري ٦ أرقام</p>');
-      el.querySelector('#go').onclick = async () => {
+      let mode = 'login';
+      const goBtn = el.querySelector('#go'), switchBtn = document.createElement('button');
+      switchBtn.style.cssText = 'font-size:13px;text-decoration:underline;opacity:.8;margin-top:10px';
+      const paint = () => { goBtn.textContent = mode === 'new' ? 'إنشاء حساب ←' : 'دخول ←'; switchBtn.textContent = mode === 'new' ? 'عندي حساب. دخول' : 'مش عندك حساب؟ إنشاء حساب جديد'; el.querySelector('#err').textContent = ''; };
+      switchBtn.onclick = () => { mode = mode === 'new' ? 'login' : 'new'; paint(); };
+      goBtn.after(switchBtn); paint();
+      goBtn.onclick = async () => {
         const name = el.querySelector('#nm').value.trim(), err = el.querySelector('#err');
         if (!name || !/^\d{6}$/.test(pin.value)) { err.textContent = 'اكتب الاسم ورقم سري من ٦ أرقام'; return; }
         const go = el.querySelector('#go'); go.disabled = true;
         try {
-          cfg.token = (await api('register', { name, pin: pin.value })).token;
+          cfg.token = (await api('register', { name, pin: pin.value, mode })).token;
           setCfg('name', name); el.remove(); render();
         } catch (e) { err.textContent = e.status ? e.message : 'تعذر الاتصال'; go.disabled = false; }
       };
@@ -1597,6 +1654,8 @@
       try {
         const res = await rpc(fn, args);
         if (res === 'bad') showToast('الكود غلط');
+        if (res === 'limit') showToast(fn === 'room_create' ? 'وصلت للحد الأقصى من إنشاء الرومات النهارده' : 'محاولات كتير. استنى ٣٠ دقيقة وحاول تاني');
+        if (res === 'in') showToast('إنت في روم بالفعل');
         if (res === 'full') showToast('الروم كاملة');
         await refreshRoom(true);
       } catch (e) { showToast('تعذر التنفيذ'); }
@@ -2457,6 +2516,36 @@
       window.openWirdFromWidget = () => { if (!document.getElementById('login') && cfg.token) openWird(); };
       setTimeout(() => { syncAlarms(); syncWidget(); if (location.hash === '#wird') openWirdFromWidget(); }, 3500);
     }
+
+    // ===== إشعار «خلّص الورد» داخل الـ APK =====
+    if (window.SakinaNative) {
+      let sentToken = '';
+      async function syncFcm() {
+        if (!SB || !cfg.token || typeof SakinaNative.fcmToken !== 'function') return;
+        const t = SakinaNative.fcmToken();
+        if (!t) return;
+        const want = cfg.notify ? t : '';
+        if (want === sentToken) return;
+        try { await rpc(cfg.notify ? 'fcm_save' : 'fcm_remove', { p_token: t }); sentToken = want; } catch (e) {}
+      }
+      setInterval(syncFcm, 10000);
+      const logoutApk = logout;
+      logout = async function () {
+        try { const t = SakinaNative.fcmToken(); if (t) await rpc('fcm_remove', { p_token: t }); } catch (e) {}
+        sentToken = '';
+        await logoutApk();
+      };
+    }
+
+  // ===== حقوق النشر في صفحة حسابي =====
+  const accountCopy = renderQibla;
+  renderQibla = function (c = mainEl()) {
+    accountCopy(c);
+    if (subPage) return;
+    const wrap = c.firstElementChild;
+    if (wrap) wrap.insertAdjacentHTML('beforeend',
+      '<p style="text-align:center;font-size:10px;line-height:1.9;opacity:.6;padding:6px 0">© ٢٠٢٦ Sakina • جميع حقوق تصميم وكود التطبيق محفوظة<br>المصحف والتفسير: alquran.cloud • المواقيت: aladhan.com • الصوت: islamic.network</p>');
+  };
 
   // ===== شريط «حمّل التطبيق» (متصفح أندرويد فقط) =====
   (function () {
