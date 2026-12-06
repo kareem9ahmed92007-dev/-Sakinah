@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إدارة سكينة</title>
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'none'; connect-src 'self' https://fgrlghmmvmeqxbujfmrp.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'; worker-src 'self'; manifest-src 'self'"><meta name="referrer" content="strict-origin-when-cross-origin"><script>if (top !== self) { document.documentElement.hidden = true; try { top.location = self.location; } catch (e) {} }</script><meta name="robots" content="noindex,nofollow"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إدارة سكينة</title>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800&display=swap" rel="stylesheet">
 <style>body{font-family:Tajawal,Tahoma,sans-serif;background:#FDF0E7;color:#2E3830;max-width:420px;margin:auto;padding:24px}
 div.c{background:#F7EFE6;border-radius:18px;padding:12px;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -14,7 +14,7 @@ button{font:inherit;padding:8px 12px;border-radius:12px;border:0;margin:3px;back
 <label class="in" dir="ltr"><svg width="20" height="20" fill="none" stroke="#6D826D" stroke-width="2" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z"/></svg><input id="p" type="password" placeholder="password" autocomplete="current-password" required></label>
 <button>دخول ←</button></form>
 <p id="e"></p>
-<div id="panel" hidden><button id="re">تحديث</button><button id="out">خروج</button><h3>المسجلين</h3><div id="u"></div><h3>خدمة العملاء</h3><div id="m"></div></div>
+<div id="panel" hidden><button id="re">تحديث</button><button id="out">خروج</button><h3>المسجلين</h3><div id="u"></div><h3>خدمة العملاء</h3><div id="m"></div><h3>أفعال الأدمن</h3><div id="la"></div><h3>نشاط مشبوه</h3><div id="l"></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 const $=id=>document.getElementById(id), el=(t,x)=>{const n=document.createElement(t);n.textContent=x;return n};
@@ -33,12 +33,21 @@ for(const[s,t]of[['active','تشغيل'],['stopped','إيقاف'],['banned','ح�
 c.append(button('مسح',async()=>{if(!confirm('مسح '+u.name+' نهائيًا؟'))return;await run(SB.rpc('admin_delete_user',{p_id:u.id}));load()}));return c}));
 $('m').replaceChildren(...msgs.map(m=>{const u=users.find(x=>x.id===m.user_id);const c=card((m.from_admin?'ردك على ':'')+(u?u.name:'')+' — '+when(m.created_at)+'\n'+m.body);
 if(!m.from_admin)c.append(button('رد',async()=>{const t=(prompt('اكتب الرد')||'').trim();if(!t)return;await run(SB.from('messages').insert({user_id:m.user_id,body:t,from_admin:true}));load()}));
-c.append(button('مسح الرسالة',async()=>{if(!confirm('مسح الرسالة؟'))return;await run(SB.from('messages').delete().eq('id',m.id));load()}));return c}))}
-async function enter(){if(await run(SB.rpc('is_admin'))!==true){await SB.auth.signOut();$('e').textContent='الحساب ده مش أدمن';return}$('f').hidden=true;$('panel').hidden=false;load()}
+c.append(button('مسح الرسالة',async()=>{if(!confirm('مسح الرسالة؟'))return;await run(SB.from('messages').delete().eq('id',m.id));load()}));return c}));
+// قايمتين منفصلتين عشان محاولات المستخدمين ما تغطيش على أفعال الأدمن
+const logs=async list=>(await SB.from('security_log').select('*').in('event',list).order('id',{ascending:false}).limit(50)).data;
+const events={rate_limit:'محاولات كتير',bad_room_code:'كود روم غلط',admin_denied:'محاولة فعل أدمن',admin_delete:'مسح مستخدم',status_change:'تغيير حالة'};
+const show=(id,rows)=>$(id).replaceChildren(...(rows||[]).map(x=>{const u=users.find(y=>y.id===x.user_id);return card((events[x.event]||x.event)+' — '+(u?u.name:(x.user_id||''))+' — '+when(x.at)+(x.detail?'\n'+x.detail:''))}));
+show('la',await logs(['admin_delete','status_change']));show('l',await logs(['rate_limit','bad_room_code','admin_denied']))}
+// خروج تلقائي بعد ربع ساعة من غير استخدام
+const LAST='sakinah-admin-last';
+let idle;function touch(){try{if(!$('panel').hidden)localStorage.setItem(LAST,Date.now())}catch(e){}clearTimeout(idle);idle=setTimeout(async()=>{if(!$('panel').hidden){await SB.auth.signOut();location.reload()}},900000)}
+['click','keydown','touchstart'].forEach(n=>addEventListener(n,touch));touch();
+async function enter(){if(await run(SB.rpc('is_admin'))!==true){await SB.auth.signOut();$('e').textContent='الحساب ده مش أدمن';return}$('f').hidden=true;$('panel').hidden=false;try{localStorage.setItem('sakinah-admin-last',Date.now())}catch(e){}load()}
 $('f').onsubmit=async e=>{e.preventDefault();const u=$('em').value.trim();let email=u;
 if(!u.includes('@')){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(u.replace(/\s+/g,' ').toLowerCase()));email='u'+[...new Uint8Array(h)].slice(0,16).map(b=>b.toString(16).padStart(2,'0')).join('')+'@sakinah.app'}
 const{error}=await SB.auth.signInWithPassword({email,password:$('p').value});if(error){$('e').textContent='الاسم أو الرقم السري غلط';return}enter()};
 $('re').onclick=load;
 $('out').onclick=async()=>{await SB.auth.signOut();location.reload()};
-SB.auth.getSession().then(({data})=>{if(data.session)enter()});
+SB.auth.getSession().then(async({data})=>{if(!data.session)return;let t=0;try{t=+localStorage.getItem('sakinah-admin-last')}catch(e){}if(Date.now()-t>900000){await SB.auth.signOut();return}enter()});
 </script></body></html>
