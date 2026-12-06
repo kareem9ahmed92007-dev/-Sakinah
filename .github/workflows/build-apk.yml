@@ -64,6 +64,7 @@ jobs:
           dependencies {
               implementation platform("com.google.firebase:firebase-bom:33.1.2")
               implementation "com.google.firebase:firebase-messaging"
+              implementation "androidx.core:core:1.12.0"
           }
           SAKINA_EOF
           mkdir -p "android/$(dirname app/src/main/AndroidManifest.xml)"
@@ -79,6 +80,7 @@ jobs:
             <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
             <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
             <uses-permission android:name="android.permission.WAKE_LOCK"/>
+            <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
             <application android:label="Sakina" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.Light.NoActionBar">
               <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="wird"/>
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">
@@ -94,6 +96,9 @@ jobs:
                   <action android:name="android.intent.action.TIME_SET"/>
                 </intent-filter>
               </receiver>
+              <provider android:name="androidx.core.content.FileProvider" android:authorities="app.sakina.files" android:exported="false" android:grantUriPermissions="true">
+                <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/>
+              </provider>
               <service android:name=".AdhanService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
               <service android:name=".MediaService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
               <service android:name=".SakinaMessagingService" android:exported="false">
@@ -105,6 +110,10 @@ jobs:
               </receiver>
             </application>
           </manifest>
+          SAKINA_EOF
+          mkdir -p "android/$(dirname app/src/main/res/xml/file_paths.xml)"
+          cat > android/app/src/main/res/xml/file_paths.xml <<'SAKINA_EOF'
+          <paths><cache-path name="update" path="update/"/></paths>
           SAKINA_EOF
           mkdir -p "android/$(dirname app/src/main/res/xml/wird_widget_info.xml)"
           cat > android/app/src/main/res/xml/wird_widget_info.xml <<'SAKINA_EOF'
@@ -146,6 +155,12 @@ jobs:
           import android.appwidget.AppWidgetManager;
           import android.content.*;
           import android.content.pm.PackageManager;
+          import android.content.res.ColorStateList;
+          import android.graphics.drawable.ColorDrawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.view.*;
+          import android.widget.*;
+          import androidx.core.content.FileProvider;
           import android.net.Uri;
           import android.os.*;
           import android.provider.MediaStore;
@@ -154,6 +169,8 @@ jobs:
           import android.webkit.*;
           import com.google.firebase.messaging.FirebaseMessaging;
           import java.io.OutputStream;
+          import java.io.File;
+          import java.io.FileOutputStream;
 
           public class MainActivity extends Activity {
             static MainActivity current;
@@ -271,16 +288,155 @@ jobs:
                   if (remote <= local || remote <= sp.getInt("skip", 0)) return;
                   runOnUiThread(() -> {
                     if (isFinishing()) return;
-                    new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("تحديث جديد")
-                        .setMessage("فيه نسخة أحدث من سكينة. تحديث دلوقتي؟")
-                        .setPositiveButton("تحديث", (d, w) -> startActivity(new Intent(Intent.ACTION_VIEW,
-                            Uri.parse("https://github.com/" + owner + "/" + repo + "/releases/latest/download/Sakina.apk"))))
-                        .setNegativeButton("لاحقاً", (d, w) -> sp.edit().putInt("skip", remote).apply())
-                        .show();
+                    showUpdate("https://github.com/" + owner + "/" + repo + "/releases/latest/download/Sakina.apk", remote, sp);
                   });
                 } catch (Exception ignored) {}
               }).start();
+            }
+
+            // رسالة التحديث: تحميل جوه التطبيق وبعدها شاشة التثبيت
+            private static String ar(int n) {
+              StringBuilder b = new StringBuilder();
+              for (char ch : String.valueOf(n).toCharArray()) b.append((char) ('٠' + (ch - '0')));
+              return b.toString();
+            }
+
+            private TextView label(String t, int size, int color, boolean bold) {
+              TextView v = new TextView(this);
+              v.setText(t); v.setTextSize(size); v.setTextColor(color); v.setGravity(Gravity.CENTER);
+              if (bold) v.setTypeface(null, android.graphics.Typeface.BOLD);
+              return v;
+            }
+
+            private void showUpdate(final String url, final int remote, final SharedPreferences sp) {
+              final float d = getResources().getDisplayMetrics().density;
+              final int sage = 0xFF8FA18F, ink = 0xFF2E3830, muted = 0xFF5C6B5E;
+              LinearLayout box = new LinearLayout(this);
+              box.setOrientation(LinearLayout.VERTICAL);
+              box.setGravity(Gravity.CENTER_HORIZONTAL);
+              box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+              box.setPadding((int) (24 * d), (int) (26 * d), (int) (24 * d), (int) (16 * d));
+              GradientDrawable bg = new GradientDrawable();
+              bg.setColor(0xFFFDF0E7); bg.setCornerRadius(28 * d);
+              box.setBackground(bg);
+
+              ImageView icon = new ImageView(this);
+              icon.setImageResource(R.drawable.ic_stat);
+              icon.setPadding((int) (13 * d), (int) (13 * d), (int) (13 * d), (int) (13 * d));
+              GradientDrawable ibg = new GradientDrawable();
+              ibg.setColor(sage); ibg.setCornerRadius(18 * d);
+              icon.setBackground(ibg);
+              box.addView(icon, new LinearLayout.LayoutParams((int) (56 * d), (int) (56 * d)));
+
+              final TextView title = label("فيه نسخة جديدة", 21, ink, true);
+              LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
+              tp.topMargin = (int) (12 * d);
+              box.addView(title, tp);
+
+              final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+              bar.setMax(100);
+              bar.setProgressTintList(ColorStateList.valueOf(sage));
+              bar.setVisibility(View.GONE);
+              LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, (int) (10 * d));
+              bp.topMargin = (int) (16 * d);
+              box.addView(bar, bp);
+
+              final TextView pct = label("", 14, muted, false);
+              pct.setVisibility(View.GONE);
+              LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
+              pp.topMargin = (int) (8 * d);
+              box.addView(pct, pp);
+
+              final TextView go = label("تحديث الآن", 16, 0xFFFFFFFF, true);
+              GradientDrawable gbg = new GradientDrawable();
+              gbg.setColor(sage); gbg.setCornerRadius(16 * d);
+              go.setBackground(gbg);
+              go.setPadding(0, (int) (12 * d), 0, (int) (12 * d));
+              LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, -2);
+              gp.topMargin = (int) (22 * d);
+              box.addView(go, gp);
+
+              final TextView later = label("لاحقًا", 14, muted, false);
+              later.setPadding(0, (int) (14 * d), 0, (int) (6 * d));
+              box.addView(later, new LinearLayout.LayoutParams(-1, -2));
+
+              final AlertDialog dlg = new AlertDialog.Builder(this).setView(box).create();
+              dlg.setCanceledOnTouchOutside(false);
+              dlg.show();
+              dlg.getWindow().setBackgroundDrawable(new ColorDrawable(0));
+              final boolean[] cancelled = {false};
+              final boolean[] busy = {false};
+
+              later.setOnClickListener(v -> {
+                if (busy[0]) { cancelled[0] = true; return; }
+                sp.edit().putInt("skip", remote).apply();
+                dlg.dismiss();
+              });
+
+              go.setOnClickListener(v -> {
+                if (busy[0]) return;
+                if (!getPackageManager().canRequestPackageInstalls()) {
+                  Toast.makeText(this, "اسمح لسكينة بالتثبيت، وبعدين ارجع وادوس تحديث", Toast.LENGTH_LONG).show();
+                  try { startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) {}
+                  return;
+                }
+                busy[0] = true; cancelled[0] = false;
+                title.setText("جاري التحميل…");
+                go.setVisibility(View.GONE);
+                bar.setVisibility(View.VISIBLE); pct.setVisibility(View.VISIBLE);
+                pct.setText(ar(0) + "٪");
+                later.setText("إلغاء");
+                new Thread(() -> {
+                  File out = null;
+                  String error = null;
+                  try {
+                    File dir = new File(getCacheDir(), "update");
+                    dir.mkdirs();
+                    out = new File(dir, "Sakina.apk");
+                    if (out.exists()) out.delete();
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    c.setConnectTimeout(15000); c.setReadTimeout(20000);
+                    if (c.getResponseCode() != 200) throw new java.io.IOException("http " + c.getResponseCode());
+                    final long total = c.getContentLengthLong();
+                    if (total <= 0) runOnUiThread(() -> { bar.setIndeterminate(true); pct.setText(""); });
+                    long got = 0; int last = -1;
+                    byte[] buf = new byte[32768]; int n;
+                    try (java.io.InputStream in = c.getInputStream(); FileOutputStream fo = new FileOutputStream(out)) {
+                      while ((n = in.read(buf)) > 0) {
+                        if (cancelled[0]) throw new java.io.IOException("cancelled");
+                        fo.write(buf, 0, n); got += n;
+                        if (total > 0) {
+                          final int p = (int) (got * 100 / total);
+                          if (p != last) { last = p; runOnUiThread(() -> { bar.setProgress(p); pct.setText(ar(p) + "٪"); }); }
+                        }
+                      }
+                    }
+                    android.content.pm.PackageInfo info = getPackageManager().getPackageArchiveInfo(out.getPath(), 0);
+                    if (info == null || !getPackageName().equals(info.packageName)) throw new java.io.IOException("bad file");
+                  } catch (Exception e) {
+                    error = cancelled[0] ? "cancel" : "fail";
+                    if (out != null) out.delete();
+                  }
+                  final String err = error; final File apk = out;
+                  runOnUiThread(() -> {
+                    busy[0] = false;
+                    if (err == null) {
+                      try {
+                        Uri uri = FileProvider.getUriForFile(this, "app.sakina.files", apk);
+                        startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
+                        dlg.dismiss();
+                        return;
+                      } catch (Exception e) { /* نكمل لرسالة الخطأ */ }
+                    }
+                    bar.setIndeterminate(false);
+                    bar.setVisibility(View.GONE); pct.setVisibility(View.GONE);
+                    title.setText("cancel".equals(err) ? "فيه نسخة جديدة" : "التحميل ما اكتملش. جرب تاني");
+                    go.setText("تحديث الآن"); go.setVisibility(View.VISIBLE);
+                    later.setText("لاحقًا");
+                  });
+                }).start();
+              });
             }
 
             @Override protected void onNewIntent(Intent i) {
