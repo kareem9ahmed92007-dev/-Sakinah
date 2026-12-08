@@ -1641,39 +1641,69 @@
 
     // ===== الصاحب ساحب =====
     const UNITS = { page: ['صفحة', 604], hizbQuarter: ['ربع حزب', 240], juz: ['جزء', 30] };
-    let room, roomShown = '', seenEvent = null, roomBusy = false;
+    let room, rooms = [], curId = null, seenMap = {}, roomShown = '', roomBusy = false, multi = true, switchFrom = null, addMode = '';
     const wardCache = {};
     async function rpc(fn, args) {
       const { data, error } = await SB.rpc(fn, args);
       if (error) throw error;
       return data;
     }
+    const ROOM_FNS = ['room_done', 'room_cancel', 'room_answer', 'room_warn', 'room_kick', 'room_rename'];
+    const roomLabel = (r, i) => r.name || ('روم ' + arNum(i + 1));
     async function roomAct(fn, args) {
       if (roomBusy) return;
       roomBusy = true;
       try {
+        if (multi && room && ROOM_FNS.includes(fn)) args = { ...args, p_room: room.id };
+        if (fn === 'room_create') { const nm = document.getElementById('rname'); if (multi && nm && nm.value.trim()) args = { ...args, p_name: nm.value }; }
+        const before = new Set(rooms.map(r => r.id));
         const res = await rpc(fn, args);
         if (res === 'bad') showToast('الكود غلط');
         if (res === 'limit') showToast(fn === 'room_create' ? 'وصلت للحد الأقصى من إنشاء الرومات النهارده' : 'محاولات كتير. استنى ٣٠ دقيقة وحاول تاني');
+        if (res === 'bad_name') showToast('الرموز غير مسموحة');
+        if (res === 'max_create') showToast('وصلت للحد الأقصى: رومين إنشاء');
+        if (res === 'max_join') showToast('وصلت للحد الأقصى: رومين انضمام');
+        if (res === 'same') showToast('إنت في الروم دي بالفعل');
         if (res === 'in') showToast('إنت في روم بالفعل');
         if (res === 'full') showToast('الروم كاملة');
+        if (res === 'ok') switchFrom = before;
+        if (res === 'ok' && fn === 'room_rename') addMode = '';
         await refreshRoom(true);
       } catch (e) { showToast('تعذر التنفيذ'); }
+      switchFrom = null;
       roomBusy = false;
+    }
+    async function fetchRooms() {
+      if (multi) {
+        try { return (await rpc('rooms_state')) || []; }
+        catch (e) { if (e && e.code === 'PGRST202') multi = false; else throw e; }
+      }
+      const r = await rpc('room_state');
+      if (r && !r.id) r.id = 'one';
+      return r ? [r] : [];
     }
     async function refreshRoom(force) {
       if (!SB || cfg.token !== 'v2') return;
-      try { room = await rpc('room_state'); }
+      try { rooms = await fetchRooms(); }
       catch (e) { if (state.activeTab === 'stories' && force) drawRoom(true); return; }
-      if (room) {
-        const last = room.events.length ? room.events[room.events.length - 1].id : 0;
-        const key = 'sakinah_seen_' + room.code + room.me;
-        if (seenEvent === null) seenEvent = store.get(key, last);
-        const fresh = room.events.filter(e => e.id > seenEvent && e.user_id !== room.me);
-        if (fresh.length) { showToast(`${fresh[fresh.length - 1].name} خلّص الورد`); if (cfg.notify) playTone(cfg.sound); }
-        seenEvent = last; store.set(key, last);
-      } else seenEvent = null;
-      const sig = JSON.stringify(room);
+      if (switchFrom) {
+        const added = rooms.find(r => !switchFrom.has(r.id));
+        if (added) { curId = added.id; addMode = ''; }
+        switchFrom = null;
+      }
+      if (!rooms.some(r => r.id === curId)) curId = rooms.length ? rooms[0].id : null;
+      room = rooms.find(r => r.id === curId) || null;
+      const fresh = [];
+      rooms.forEach((r, i) => {
+        const last = r.events.length ? r.events[r.events.length - 1].id : 0;
+        const key = 'sakinah_seen_' + r.code + r.me;
+        if (seenMap[r.id] === undefined) seenMap[r.id] = store.get(key, last);
+        r.events.filter(e => e.id > seenMap[r.id] && e.user_id !== r.me)
+          .forEach(e => fresh.push(r.name || rooms.length > 1 ? `${e.name} خلّص الورد (${roomLabel(r, i)})` : `${e.name} خلّص الورد`));
+        seenMap[r.id] = last; store.set(key, last);
+      });
+      if (fresh.length) { showToast(fresh[fresh.length - 1]); if (cfg.notify) playTone(cfg.sound); }
+      const sig = JSON.stringify([rooms, curId, addMode]);
       if (state.activeTab === 'stories' && (force || sig !== roomShown)) drawRoom();
       roomShown = sig;
     }
@@ -1738,7 +1768,7 @@
     }
     setInterval(refreshRoom, 15000);
     const baseLogout = logout;
-    logout = async function () { room = null; seenEvent = null; roomShown = ''; await baseLogout(); };
+    logout = async function () { room = null; rooms = []; curId = null; seenMap = {}; addMode = ''; roomShown = ''; await baseLogout(); };
     {
       const tab = document.querySelector('[data-tab="stories"]');
       tab.querySelector('span').textContent = 'الصاحب ساحب';
@@ -2127,7 +2157,7 @@
     drawRoom = function (failed) {
       if (failed || room) return roomBase(failed);
       const tile = (f, d, t) => `<button onclick="pickRoom('${f}')" class="flex-1 flex flex-col items-center gap-2 py-6 rounded-3xl text-sm font-bold ${roomForm === f ? 'sage-surface' : 'app-card'}">${ico(d, 34)}<span>${t}</span></button>`;
-      const form = roomForm === 'new' ? `<select id="unit" class="w-full p-2.5 rounded-xl app-secondary text-sm">${Object.entries(UNITS).map(([k, v]) => `<option value="${k}">الورد: ${v[0]}</option>`).join('')}</select><button class="${mainBtn}" onclick="roomAct('room_create',{p_unit:document.getElementById('unit').value})">إنشاء</button>`
+      const form = roomForm === 'new' ? `<input id="rname" maxlength="20" placeholder="اسم الروم (اختياري)" class="w-full p-2.5 rounded-xl app-secondary text-sm"><select id="unit" class="w-full p-2.5 rounded-xl app-secondary text-sm">${Object.entries(UNITS).map(([k, v]) => `<option value="${k}">الورد: ${v[0]}</option>`).join('')}</select><button class="${mainBtn}" onclick="roomAct('room_create',{p_unit:document.getElementById('unit').value})">إنشاء</button>`
         : roomForm === 'join' ? `<input id="code" maxlength="8" placeholder="الكود" dir="ltr" class="w-full p-2.5 rounded-xl app-secondary text-center" style="user-select:text"><button class="${mainBtn}" onclick="roomAct('room_join',{p_code:document.getElementById('code').value})">دخول</button>` : '';
       mainEl().innerHTML = `<div class="space-y-3"><h2 class="text-base font-extrabold">الصاحب ساحب</h2><div class="flex gap-3">${tile('new', 'M12 5v14M5 12h14', 'إنشاء روم')}${tile('join', 'M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3', 'أدخل الكود')}</div>${form ? `<div class="app-card rounded-3xl p-4 space-y-3">${form}</div>` : ''}</div>`;
     };
@@ -2406,6 +2436,37 @@
       const row = (f, t) => `<button onclick="pickRoom('${f}')" class="${rowCls}"><span class="font-bold">${t}</span><span>‹</span></button>`;
       tiles.className = 'app-card rounded-3xl p-4 space-y-2';
       tiles.innerHTML = row('new', 'إنشاء') + row('join', 'انضمام');
+    };
+
+    // ----- أكتر من روم: تبويبات + إضافة روم (رومين إنشاء ورومين انضمام) -----
+    function switchRoom(id) { curId = id; addMode = ''; room = rooms.find(r => r.id === id) || null; roomShown = ''; drawRoom(); }
+    function addRoomView(m) { addMode = m; drawRoom(); }
+    const roomSingle = drawRoom;
+    drawRoom = function (failed) {
+      if (failed || !room) { addMode = ''; return roomSingle(failed); }
+      const created = rooms.filter(r => r.created).length, joined = rooms.length - created;
+      const canNew = multi && created < 2, canJoin = multi && joined < 2;
+      if ((addMode === 'new' && !canNew) || (addMode === 'join' && !canJoin) || (addMode === 'rename' && !(multi && room.owner && !room.askCancel))) addMode = '';
+      const tabs = rooms.length > 1 ? `<div class="flex gap-2 mb-3">${rooms.map((r, i) => `<button onclick="switchRoom('${r.id}')" class="flex-1 min-w-0 truncate px-2 py-2 rounded-2xl text-xs font-bold ${r.id === curId ? 'sage-surface' : 'app-card'}">${esc(roomLabel(r, i))}${r.askCancel ? ' ⚠' : ''}</button>`).join('')}</div>` : '';
+      if (addMode) {
+        const form = addMode === 'new'
+          ? `<input id="rname" maxlength="20" placeholder="اسم الروم (اختياري)" class="w-full p-2.5 rounded-xl app-secondary text-sm"><select id="unit" class="w-full p-2.5 rounded-xl app-secondary text-sm">${Object.entries(UNITS).map(([k, v]) => `<option value="${k}">الورد: ${v[0]}</option>`).join('')}</select><button class="${mainBtn}" onclick="roomAct('room_create',{p_unit:document.getElementById('unit').value})">إنشاء</button>`
+          : addMode === 'rename'
+          ? `<input id="rname" maxlength="20" value="${esc(room.name || '')}" placeholder="اسم الروم" class="w-full p-2.5 rounded-xl app-secondary text-sm"><button class="${mainBtn}" onclick="roomAct('room_rename',{p_name:document.getElementById('rname').value})">حفظ</button>`
+          : `<input id="code" maxlength="8" placeholder="الكود" dir="ltr" class="w-full p-2.5 rounded-xl app-secondary text-center" style="user-select:text"><button class="${mainBtn}" onclick="roomAct('room_join',{p_code:document.getElementById('code').value})">دخول</button>`;
+        mainEl().innerHTML = `${tabs}<div class="space-y-3"><h2 class="text-base font-extrabold">${addMode === 'new' ? 'إنشاء روم جديد' : addMode === 'rename' ? 'اسم الروم' : 'الانضمام لروم'}</h2><div class="app-card rounded-3xl p-4 space-y-3">${form}</div><button class="w-full py-2 text-xs" onclick="addRoomView('')">رجوع</button></div>`;
+        return;
+      }
+      roomSingle(failed);
+      const c = mainEl();
+      if (multi && room.owner && !room.askCancel) {
+        c.insertAdjacentHTML('afterbegin', `<div class="flex items-center justify-between mb-2 px-1"><b class="text-sm">${esc(room.name || '')}</b><button onclick="addRoomView('rename')" class="text-xs opacity-70 px-2 py-1">${room.name ? '✎ تغيير الاسم' : '✎ إضافة اسم'}</button></div>`);
+      } else if (room.name) c.insertAdjacentHTML('afterbegin', `<div class="mb-2 px-1"><b class="text-sm">${esc(room.name)}</b></div>`);
+      if (tabs) c.insertAdjacentHTML('afterbegin', tabs);
+      if (!room.askCancel && (canNew || canJoin)) {
+        const row = (f, t) => `<button onclick="addRoomView('${f}')" class="${rowCls}"><span class="font-bold">${t}</span><span>‹</span></button>`;
+        c.insertAdjacentHTML('beforeend', `<div class="app-card rounded-3xl p-4 space-y-2 mt-3">${canNew ? row('new', 'إنشاء روم جديد') : ''}${canJoin ? row('join', 'انضمام لروم تاني') : ''}</div>`);
+      }
     };
 
     // ===== الأذان: ٩ أصوات مع زر إيقاف =====
