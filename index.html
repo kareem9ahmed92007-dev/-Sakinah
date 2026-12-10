@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: https://cdn.islamic.network; connect-src 'self' https://fgrlghmmvmeqxbujfmrp.supabase.co wss://fgrlghmmvmeqxbujfmrp.supabase.co https://api.aladhan.com https://api.alquran.cloud https://cdn.islamic.network; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="copyright" content="© 2026 Sakina. جميع حقوق تصميم وكود التطبيق محفوظة. All rights reserved.">
-<!-- © 2026 Sakina. جميع حقوق تصميم وكود التطبيق محفوظة. All rights reserved. | build 2026-12-06 v9 -->
+<!-- © 2026 Sakina. جميع حقوق تصميم وكود التطبيق محفوظة. All rights reserved. | build 2026-12-10 v9-optimized -->
 <script>if (top !== self) { document.documentElement.hidden = true; try { top.location = self.location; } catch (e) {} }</script>
 <script>
 // لو الصفحة فضلت فاضية، بنكتب سبب المشكلة على الشاشة
@@ -50,6 +50,9 @@
   <!-- خطوط عربية واضحة ومريحة للعين -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://api.aladhan.com">
+  <link rel="preconnect" href="https://api.alquran.cloud">
+  <link rel="preconnect" href="https://cdn.islamic.network">
   <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Aref+Ruqaa:wght@400;700&family=Amiri:ital,wght@0,400;0,700;1,400&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -192,6 +195,11 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
+    /* هيكل تحميل (Skeleton) */
+    .skl{border-radius:14px;background:linear-gradient(100deg,rgba(143,161,143,.18) 40%,rgba(143,161,143,.38) 50%,rgba(143,161,143,.18) 60%);background-size:200% 100%;animation:sklPulse 1.4s infinite}
+    @keyframes sklPulse{to{background-position:-200% 0}}
+    @media (prefers-reduced-motion: reduce){.skl{animation:none}}
+
     /* زخرفة إسلامية خفيفة في الخلفية */
     .islamic-watermark {
       background-image: radial-gradient(circle at 20% 20%, rgba(143, 161, 143, 0.08) 0%, transparent 50%),
@@ -272,7 +280,7 @@
 
       <!-- المحتوى الرئيسي المتغير حسب التبويب -->
       <main id="main-content" class="flex-1 overflow-y-auto no-scrollbar px-4 pt-3 pb-24 space-y-4">
-        <!-- يتم حقن محتوى الشاشة النشطة هنا عبر JavaScript -->
+        <div class="space-y-3" aria-hidden="true"><div class="skl h-16"></div><div class="skl h-32"></div><div class="skl h-24"></div></div>
       </main>
 
       <!-- شريط التنقل السفلي (5 تبويبات رئيسية مطابقة للتصميم) -->
@@ -333,6 +341,20 @@
   </div>
 
   <script>
+    // أدوات أداء: مهلة للطلبات الخارجية + منع تكرار نفس الطلب المتزامن
+    const __inflight = new Map();
+    function fetchTimeout(url, opts = {}, ms = 8000) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), ms);
+      return fetch(url, { ...opts, signal: opts.signal || ctrl.signal })
+        .finally(() => clearTimeout(t));
+    }
+    function fetchOnce(key, fn) {
+      if (__inflight.has(key)) return __inflight.get(key);
+      const p = Promise.resolve().then(fn).finally(() => __inflight.delete(key));
+      __inflight.set(key, p);
+      return p;
+    }
     // ==========================================
     // 1. البيانات والمحتوى الهادئ للتطبيق
     // ==========================================
@@ -1185,8 +1207,12 @@
     // الهيئة المصرية العامة للمساحة = method 5
     async function loadTimes() {
       const d = new Date(), date = `${d.getDate()}-${d.getMonth() + 1}-${d.getFullYear()}`;
-      const r = await fetch(`https://api.aladhan.com/v1/timings/${date}?latitude=${cfg.lat}&longitude=${cfg.lng}&method=5`);
-      const { data } = await r.json();
+      const key = 'times:' + date + ':' + cfg.lat.toFixed(2) + ':' + cfg.lng.toFixed(2);
+      const data = await fetchOnce(key, async () => {
+        const r = await fetchTimeout(`https://api.aladhan.com/v1/timings/${date}?latitude=${cfg.lat}&longitude=${cfg.lng}&method=5`, {}, 8000);
+        if (!r.ok) throw new Error('times');
+        return (await r.json()).data;
+      });
       ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'].forEach((key, i) => {
         const t = data.timings[key].slice(0, 5), [h, m] = t.split(':').map(Number);
         state.prayers[i].time = to12(t);
@@ -1217,12 +1243,12 @@
             <button onclick="goPage(${page + 1})" class="px-3 py-2 rounded-xl app-secondary font-bold">التالية</button>
           </div>
           <div id="mushaf" class="app-card p-1.5 rounded-lg border-2 border-[#B89B7E]">
-            <div class="border border-[#B89B7E] rounded p-3 text-center text-xs">جارٍ تحميل الصفحة…</div>
+            <div class="skl h-64" aria-label="جارٍ تحميل الصفحة"></div>
           </div>
         </div>`;
       try {
         if (!pageCache[page]) {
-          const r = await fetch(`https://api.alquran.cloud/v1/page/${page}/quran-uthmani`);
+          const r = await fetchTimeout(`https://api.alquran.cloud/v1/page/${page}/quran-uthmani`, {}, 10000);
           if (!r.ok) throw new Error();
           pageCache[page] = (await r.json()).data.ayahs;
         }
@@ -1345,7 +1371,7 @@
       container.innerHTML = `<div class="fade-in space-y-2">
         <div class="flex justify-between items-center"><h2 class="text-sm font-bold">سور القرآن</h2>
           <button onclick="const q=document.getElementById('q');q.classList.remove('hidden');q.focus()" class="w-9 h-9 rounded-full app-secondary" aria-label="بحث">🔍</button></div>
-        <input id="q" type="search" placeholder="اكتب اسم السورة" oninput="filterSurahs(this.value)" class="hidden w-full rounded-xl p-2.5 text-sm app-secondary">
+        <input id="q" type="search" placeholder="اكتب اسم السورة" oninput="filterSurahsDebounced(this.value)" class="hidden w-full rounded-xl p-2.5 text-sm app-secondary">
         ${NAMES.map((n, i) => `<button data-name="${plain(n)}" onclick="chooseSurah(${i + 1})" class="surah w-full flex justify-between items-center px-4 py-2.5 rounded-2xl text-sm ${cfg.last === i + 1 ? 'sage-surface font-bold' : 'app-card'}"><span>سورة ${n}</span><span class="text-xs opacity-70">${arNum(i + 1)}</span></button>`).join('')}
       </div>`;
       const last = container.querySelector('.surah.sage-surface');
@@ -1365,7 +1391,7 @@
         const n = next;
         try {
           if (!surahCache[n]) {
-            const r = await fetch(`https://api.alquran.cloud/v1/surah/${n}/quran-uthmani`);
+            const r = await fetchTimeout(`https://api.alquran.cloud/v1/surah/${n}/quran-uthmani`, {}, 10000);
             if (!r.ok) throw new Error();
             surahCache[n] = (await r.json()).data.ayahs;
           }
@@ -1427,7 +1453,7 @@
 
     // ----- السيرفر -----
     async function api(path, body) {
-      const r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (cfg.token || '') }, body: body && JSON.stringify(body) });
+      const r = await fetchTimeout('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (cfg.token || '') }, body: body && JSON.stringify(body) }, 10000);
       const data = await r.json();
       if (!r.ok) throw Object.assign(new Error(data.error), { status: r.status });
       return data;
@@ -1754,7 +1780,7 @@
       const key = unit + step;
       try {
         if (!wardCache[key]) {
-          const r = await fetch(`https://api.alquran.cloud/v1/${unit}/${step}/quran-uthmani`);
+          const r = await fetchTimeout(`https://api.alquran.cloud/v1/${unit}/${step}/quran-uthmani`, {}, 10000);
           if (!r.ok) throw new Error();
           wardCache[key] = (await r.json()).data.ayahs;
         }
@@ -1837,9 +1863,17 @@
     const quranFont = "font-family:'Amiri Quran','Amiri',serif";
     const ruqaa = "font-family:'Aref Ruqaa','Amiri',serif";
     async function qget(path) {
-      const r = await fetch('https://api.alquran.cloud/v1/' + path);
-      if (!r.ok) throw new Error('net');
-      return (await r.json()).data;
+      return fetchOnce('quran:' + path, async () => {
+        const r = await fetchTimeout('https://api.alquran.cloud/v1/' + path, {}, 10000);
+        if (!r.ok) throw new Error('net');
+        return (await r.json()).data;
+      });
+    }
+    // بحث السور: debounce 250ms بدل فلترة فورية على كل ضغطة
+    let __surahSearchT = null;
+    function filterSurahsDebounced(v) {
+      clearTimeout(__surahSearchT);
+      __surahSearchT = setTimeout(() => filterSurahs(v), 250);
     }
 
     // ----- الاسم Sakina وشريط الحالة -----
@@ -1911,7 +1945,7 @@
       const toggle = (k, t) => `<label class="${rowCls}"><span>${t}</span><input type="checkbox" ${cfg[k] ? 'checked' : ''} onchange="setCfg('${k}',this.checked)" class="w-5 h-5 accent-[#6D826D]"></label>`;
       const page = (title, body) => c.innerHTML = `<div class="space-y-2"><button onclick="openSub('')" class="px-3 py-1.5 rounded-xl app-secondary text-xs font-bold">رجوع</button><h2 class="text-base font-extrabold">${title}</h2>${body}</div>`;
       if (subPage === 'reciter') return page('قارئ المصحف', '<p class="text-xs opacity-70">دوس على القارئ تسمع صوته وتختاره</p>' + ALL_RECITERS.map(([id, name, land]) => item('reciter', id, `${name} <span class="opacity-60">• ${land}</span>`,
-        `<span class="relative w-10 h-10 shrink-0 rounded-full overflow-hidden bg-[#B89B7E] text-white flex items-center justify-center">${name[0]}<img src="reciters/${id}.jpg" alt="" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()"></span>`)).join(''));
+        `<span class="relative w-10 h-10 shrink-0 rounded-full overflow-hidden bg-[#B89B7E] text-white flex items-center justify-center">${name[0]}<img src="reciters/${id}.jpg" alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()"></span>`)).join(''));
       if (subPage === 'sound') return page('الإشعارات', toggle('notify', 'تشغيل الإشعارات') + Object.entries(TONES).map(([k, v]) => item('sound', k, v[0])).join(''));
       if (subPage === 'muezzin') return page('الأذان', toggle('adhan', 'تشغيل الأذان') + [1, 2, 3, 4].map(i => item('muezzin', i, 'مؤذن ' + arNum(i))).join(''));
       const link = (fn, t) => `<button onclick="${fn}" class="${rowCls}"><span>${t}</span><span>‹</span></button>`;
@@ -1951,7 +1985,7 @@
       c.innerHTML = `<div class="space-y-2">
         <div class="flex justify-between items-center"><h2 class="text-sm font-bold">سور القرآن</h2>
           <button onclick="const q=document.getElementById('q');q.classList.toggle('hidden');q.focus()" class="w-9 h-9 rounded-full app-secondary flex items-center justify-center" aria-label="بحث">${ico('M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.3-4.3', 18)}</button></div>
-        <input id="q" type="search" placeholder="اكتب اسم السورة" oninput="filterSurahs(this.value)" class="hidden w-full rounded-xl p-2.5 text-sm app-secondary" style="user-select:text">
+        <input id="q" type="search" placeholder="اكتب اسم السورة" oninput="filterSurahsDebounced(this.value)" class="hidden w-full rounded-xl p-2.5 text-sm app-secondary" style="user-select:text">
         ${juz.length ? `<p class="text-xs font-bold" style="color:${GREEN}">★ ختمت الجزء: ${juz.map(arNum).join('، ')}</p>` : ''}
         ${NAMES.map((n, i) => {
           const m = surahMeta && surahMeta[i], read = m ? readCount(m) : 0, here = mark && mark.surah === i + 1;
@@ -2246,8 +2280,12 @@
     const TIME_KEYS = { 'الفجر': 'Fajr', 'الشروق': 'Sunrise', 'الظهر': 'Dhuhr', 'العصر': 'Asr', 'المغرب': 'Maghrib', 'العشاء': 'Isha' };
     loadTimes = async function () {
       const d = new Date(), date = `${d.getDate()}-${d.getMonth() + 1}-${d.getFullYear()}`;
-      const r = await fetch(`https://api.aladhan.com/v1/timings/${date}?latitude=${cfg.lat}&longitude=${cfg.lng}&method=5`);
-      const { data } = await r.json();
+      const key = 'times:' + date + ':' + cfg.lat.toFixed(2) + ':' + cfg.lng.toFixed(2);
+      const data = await fetchOnce(key, async () => {
+        const r = await fetchTimeout(`https://api.aladhan.com/v1/timings/${date}?latitude=${cfg.lat}&longitude=${cfg.lng}&method=5`, {}, 8000);
+        if (!r.ok) throw new Error('times');
+        return (await r.json()).data;
+      });
       state.prayers.forEach(p => {
         const t = data.timings[TIME_KEYS[p.name.trim()]].slice(0, 5), [h, m] = t.split(':').map(Number);
         p.time = to12(t); p.mins = h * 60 + m;
@@ -2527,7 +2565,7 @@
         try {
           for (let k = 0; k < 2; k++) {
             const d = new Date(now.getFullYear(), now.getMonth() + k, 1);
-            const r = await fetch(`https://api.aladhan.com/v1/calendar/${d.getFullYear()}/${d.getMonth() + 1}?latitude=${cfg.lat}&longitude=${cfg.lng}&method=5&iso8601=true`);
+            const r = await fetchTimeout(`https://api.aladhan.com/v1/calendar/${d.getFullYear()}/${d.getMonth() + 1}?latitude=${cfg.lat}&longitude=${cfg.lng}&method=5&iso8601=true`, {}, 12000);
             const { data } = await r.json();
             data.forEach(day => state.prayers.forEach(p => {
               const key = TIME_KEYS[p.name.trim()];
