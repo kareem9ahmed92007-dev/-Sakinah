@@ -157,22 +157,31 @@
       color: var(--sage-text);
     }
 
-    /* إطار الهاتف الواقعي على الشاشات الكبيرة */
+    /* شاشات الكمبيوتر (ماوس/تتبع دقيق): يملأ الشاشة بالكامل بدون إطار موبايل */
     @media (min-width: 640px) {
+      body {
+        padding: 0 !important;
+        overflow-x: hidden;
+        justify-content: flex-start !important;
+        align-items: flex-start !important;
+      }
       .phone-chassis {
-        width: 395px;
-        height: 825px;
-        border-radius: 52px;
-        padding: 13px;
-        background: linear-gradient(145deg, #383532, #1F1D1B);
-        box-shadow:
-          0 30px 60px -15px rgba(46, 56, 48, 0.35),
-          0 0 0 2px #524D48,
-          inset 0 0 8px rgba(255, 255, 255, 0.15);
+        width: 100vw;
+        height: 100vh;
+        min-height: 100vh;
+        padding: 0;
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+      }
+      .phone-chassis > .absolute {
+        display: none !important;
       }
       .phone-screen {
-        border-radius: 40px;
-        height: 100%;
+        border-radius: 0;
+        height: 100vh;
+        width: 100vw;
+        overflow-y: auto;
       }
     }
 
@@ -217,6 +226,32 @@
       }
       .phone-chassis > .absolute { display: none !important; }
       .phone-screen { border-radius: 0; height: 100%; }
+    }
+
+    /* الكمبيوتر / التابلت (ماوس/تتبع دقيق): يملأ الشاشة بالكامل بدون إطار موبايل */
+    @media (min-width: 640px) and (pointer: fine) {
+      body {
+        padding: 0 !important;
+        overflow-x: hidden;
+        justify-content: flex-start !important;
+        align-items: flex-start !important;
+      }
+      .phone-chassis {
+        width: 100vw !important;
+        height: 100vh !important;
+        min-height: 100vh;
+        padding: 0 !important;
+        border-radius: 0 !important;
+        background: none !important;
+        box-shadow: none !important;
+      }
+      .phone-chassis > .absolute { display: none !important; }
+      .phone-screen {
+        border-radius: 0 !important;
+        height: 100vh !important;
+        width: 100vw !important;
+        overflow-y: auto !important;
+      }
     }
   </style>
 </head>
